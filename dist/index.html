@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#090a0d">
+  <meta name="theme-color" content="#f4f5f8">
   <meta name="description" content="UZjam is a precision parametric equalizer and private local listening workspace.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23090a0d'/%3E%3Cpath d='M13 17v18c0 12 7 17 19 17s19-5 19-17V17h-9v18c0 6-3 9-10 9s-10-3-10-9V17h-9Z' fill='%23b593ff'/%3E%3Cpath d='M20 28h24' stroke='%23f7bf60' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%235438ee'/%3E%3Cpath d='M13 17v18c0 12 7 17 19 17s19-5 19-17V17h-9v18c0 6-3 9-10 9s-10-3-10-9V17h-9Z' fill='white'/%3E%3Cpath d='M20 28h24' stroke='%23ffb24c' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <title>UZjam — EQ Studio</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -60,13 +60,12 @@
       <nav class="rail-nav">
         <button class="nav-item active" data-view="studio" aria-current="page"><svg><use href="#i-eq"/></svg><span>EQ Studio</span><kbd>1</kbd></button>
         <button class="nav-item" data-view="library"><svg><use href="#i-library"/></svg><span>Library</span><kbd>2</kbd></button>
-        <button class="nav-item" data-view="profiles"><svg><use href="#i-profile"/></svg><span>Profiles</span><kbd>3</kbd></button>
-        <button class="nav-item" data-view="queue"><svg><use href="#i-queue"/></svg><span>Queue</span><kbd>4</kbd></button>
-        <button class="nav-item" data-view="signal"><svg><use href="#i-signal"/></svg><span>Signal Path</span><kbd>5</kbd></button>
+        <button class="nav-item" data-view="queue"><svg><use href="#i-queue"/></svg><span>Queue</span><kbd>3</kbd></button>
+        <button class="nav-item" data-view="signal"><svg><use href="#i-signal"/></svg><span>Signal Path</span><kbd>4</kbd></button>
       </nav>
 
       <div class="rail-bottom">
-        <button class="nav-item" data-view="settings"><svg><use href="#i-settings"/></svg><span>Settings</span><kbd>6</kbd></button>
+        <button class="nav-item" data-view="settings"><svg><use href="#i-settings"/></svg><span>Settings</span><kbd>5</kbd></button>
         <div class="output-pill">
           <span class="status-dot" aria-hidden="true"></span>
           <div><small>OUTPUT</small><strong id="railOutput">Built-in audio</strong></div>
@@ -78,7 +77,7 @@
       <header class="topbar">
         <div class="view-identity">
           <p class="eyebrow" id="viewEyebrow">LISTENING PROFILE</p>
-          <button class="profile-select nav-trigger" data-view="profiles"><span id="activeProfileName">HIFIMAN Edition XS</span><svg><use href="#i-chevron"/></svg></button>
+          <button class="profile-select" id="profileDockButton" aria-controls="profileDock" aria-expanded="true"><span id="activeProfileName">HIFIMAN Edition XS</span><svg><use href="#i-chevron"/></svg></button>
         </div>
 
         <div class="mode-switch" role="group" aria-label="Editor mode">
@@ -97,9 +96,9 @@
           <div class="studio-main">
             <div class="page-heading studio-heading">
               <div>
-                <p class="eyebrow">PARAMETRIC EQUALIZER</p>
-                <h1 id="studioTitle">Shape what reaches you.</h1>
-                <p class="heading-note">Exact filters, visible consequences. Nothing changes behind your back.</p>
+                <p class="eyebrow">UZJAM CONTROL ROOM</p>
+                <h1 id="studioTitle">Tune by feel. Refine by ear.</h1>
+                <p class="heading-note"><span class="basic-copy">Six musical tone zones plus preamp. No engineering degree required.</span><span class="advanced-copy">A serious filter room with every decision still visible.</span></p>
               </div>
               <div class="studio-actions">
                 <button id="undoButton" class="icon-button" aria-label="Undo" title="Undo"><svg><use href="#i-undo"/></svg></button>
@@ -109,6 +108,36 @@
               </div>
             </div>
 
+            <section class="profile-dock open" id="profileDock" aria-labelledby="profilesTitle">
+              <div class="profile-dock-heading">
+                <div><p class="eyebrow">PROFILES · INSIDE THE STUDIO</p><h2 id="profilesTitle">Pick a sound, then shape it.</h2></div>
+                <div class="profile-dock-actions">
+                  <label class="search-field profile-search"><svg><use href="#i-search"/></svg><input id="profileSearch" type="search" placeholder="Search profiles" aria-label="Search profiles"></label>
+                  <button class="button subtle preset-import-trigger"><svg><use href="#i-upload"/></svg>Import</button>
+                  <button id="newProfileButton" class="button primary"><svg><use href="#i-plus"/></svg>Save profile</button>
+                </div>
+              </div>
+              <div class="profile-shelves">
+                <div class="profile-category"><div class="category-heading"><h3>Your profiles</h3><span>Saved on this device</span></div><div id="profileGrid" class="profile-grid"></div></div>
+                <div class="profile-category"><div class="category-heading"><h3>Starting points</h3><span>Neutral templates</span></div><div id="starterProfileGrid" class="profile-grid compact-grid"></div></div>
+              </div>
+            </section>
+
+            <div class="studio-controlbar">
+              <div class="control-style-switch" role="group" aria-label="Equalizer control style">
+                <span>Control style</span>
+                <button class="active" data-editor-style="curve" aria-pressed="true">Curve</button>
+                <button data-editor-style="faders" aria-pressed="false">Faders</button>
+              </div>
+              <div class="band-count-switch advanced-only" role="group" aria-label="Advanced equalizer band count">
+                <span>Resolution</span>
+                <button class="active" data-band-count="10">10-band</button>
+                <button data-band-count="15">15-band</button>
+                <button data-band-count="30">30-band</button>
+              </div>
+              <p class="resolution-note advanced-only" id="resolutionNote">Fast tonal shaping · fully parametric</p>
+            </div>
+
             <div class="metric-row" aria-label="Equalizer safety metrics">
               <div class="metric"><span>CURVE PEAK</span><strong id="curvePeakMetric">+0.0 <small>dB</small></strong><em>Predicted</em></div>
               <div class="metric"><span>HEADROOM</span><strong id="headroomMetric">−0.0 <small>dB</small></strong><em id="headroomModeMetric">Auto</em></div>
@@ -116,13 +145,10 @@
               <div class="meter-cluster advanced-only"><span>L</span><div class="micro-meter"><i id="meterL"></i></div><span>R</span><div class="micro-meter"><i id="meterR"></i></div></div>
             </div>
 
-            <div class="graph-card">
+            <div class="studio-visual-grid">
+            <div class="graph-card editor-surface active" id="curveEditor" data-editor-panel="curve">
               <div class="graph-toolbar">
-                <div class="graph-tabs" role="group" aria-label="Graph display">
-                  <button class="active" data-graph="response">Response</button>
-                  <button data-graph="spectrum">Spectrum</button>
-                  <button data-graph="both">Both</button>
-                </div>
+                <div class="graph-title"><span class="basic-copy">DRAGGABLE TONE CURVE</span><span class="advanced-copy">PARAMETRIC RESPONSE</span><strong id="graphModeLabel">Six musical tone zones</strong></div>
                 <div class="graph-channel advanced-only" role="group" aria-label="Displayed channel">
                   <button class="active" data-graph-channel="both">L+R</button>
                   <button data-graph-channel="left">L</button>
@@ -164,14 +190,53 @@
                   </g>
                 </svg>
                 <div id="bandHandles" class="band-handles"></div>
-                <div class="graph-instruction"><span>Drag</span> frequency + gain <b>·</b> <span>Shift</span> fine tune <b>·</b> <span>Double-click</span> add band</div>
+                <div class="graph-instruction"><span>Drag</span> tone + level <b>·</b> <span>Arrow keys</span> adjust precisely <b class="advanced-only">·</b> <span class="advanced-only">Double-click to add</span></div>
               </div>
 
-              <div class="band-bank-header">
+              <div id="toneZoneRail" class="tone-zone-rail basic-only" aria-label="Basic tuning zones"></div>
+
+              <div class="basic-preamp basic-only">
+                <div><p class="eyebrow">PREAMP</p><strong id="basicPreampValue">0.0 dB</strong><small>Overall level before EQ</small></div>
+                <input id="basicPreampRange" class="range gain-range" type="range" min="-24" max="12" value="0" step=".1" aria-label="Basic preamp gain">
+              </div>
+
+              <div class="band-bank-header advanced-only">
                 <span>BANDS</span>
                 <button id="addBandButton" class="text-button"><svg><use href="#i-plus"/></svg>Add band</button>
               </div>
-              <div id="bandStrip" class="band-strip" aria-label="Equalizer bands"></div>
+              <div id="bandStrip" class="band-strip advanced-only" aria-label="Equalizer bands"></div>
+            </div>
+
+            <section class="linear-eq editor-surface" id="faderEditor" data-editor-panel="faders" aria-labelledby="linearEqTitle">
+              <div class="linear-eq-heading"><div><p class="eyebrow">CLASSIC LINEAR EQ</p><h2 id="linearEqTitle">Move the music, one fader at a time.</h2></div><span id="linearEqCount">7 controls</span></div>
+              <div id="linearEqRack" class="linear-eq-rack"></div>
+            </section>
+
+            <aside class="monitor-card" aria-labelledby="monitorTitle">
+              <div class="monitor-heading">
+                <div><p class="eyebrow">LIVE MONITOR</p><h2 id="monitorTitle">Output</h2></div>
+                <div class="monitor-switch" role="group" aria-label="Monitor display">
+                  <button class="active" data-monitor="vu" aria-pressed="true">VU</button>
+                  <button data-monitor="spectrum" aria-pressed="false">Spectrum</button>
+                </div>
+              </div>
+              <div class="monitor-display vu-monitor active" data-monitor-panel="vu">
+                <div class="vu-scale" aria-hidden="true"><span>0</span><span>−6</span><span>−18</span><span>−36</span><span>−60</span></div>
+                <div class="vu-channel"><div class="vu-well"><i id="vuLFill"></i><b></b></div><strong>L</strong><output id="vuLValue">−∞</output></div>
+                <div class="vu-channel"><div class="vu-well"><i id="vuRFill"></i><b></b></div><strong>R</strong><output id="vuRValue">−∞</output></div>
+              </div>
+              <div class="monitor-display spectrum-monitor" data-monitor-panel="spectrum">
+                <svg viewBox="0 0 320 250" role="img" aria-label="Live logarithmic spectrum visualizer" preserveAspectRatio="none">
+                  <defs><linearGradient id="monitorSpectrumFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6747f5" stop-opacity=".72"/><stop offset="1" stop-color="#6747f5" stop-opacity=".02"/></linearGradient></defs>
+                  <g class="monitor-grid"><path d="M18 32H304M18 82H304M18 132H304M18 182H304M18 232H304"/><path d="M18 24V232M84 24V232M160 24V232M236 24V232M304 24V232"/></g>
+                  <path id="monitorSpectrumArea" class="monitor-spectrum-area" d="M18 232H304V232H18Z"/>
+                  <path id="monitorSpectrumPath" class="monitor-spectrum-path" d=""/>
+                </svg>
+                <div class="spectrum-labels"><span>20</span><span>100</span><span>1k</span><span>10k</span><span>20k</span></div>
+                <p>Play a local track to see the spectrum.</p>
+              </div>
+              <div class="monitor-footer"><span><i class="safe-dot"></i><b id="monitorStatus">Ready</b></span><button id="monitorResetButton" class="text-button">Reset peak</button></div>
+            </aside>
             </div>
           </div>
 
@@ -300,25 +365,6 @@
           </div>
         </section>
 
-        <section class="app-view profiles-view" data-view-panel="profiles" aria-labelledby="profilesTitle">
-          <div class="page-heading">
-            <div><p class="eyebrow">HEADPHONE + LISTENING PRESETS</p><h1 id="profilesTitle">Profiles</h1><p class="heading-note">Start with a reference, then make it yours.</p></div>
-            <div class="page-actions">
-              <button class="button subtle preset-import-trigger"><svg><use href="#i-upload"/></svg>Import JSON</button>
-              <button id="newProfileButton" class="button primary"><svg><use href="#i-plus"/></svg>New profile</button>
-            </div>
-          </div>
-          <label class="search-field profile-search"><svg><use href="#i-search"/></svg><input id="profileSearch" type="search" placeholder="Search your profiles" aria-label="Search profiles"></label>
-          <div class="profile-category">
-            <div class="category-heading"><h2>Listening profiles</h2><span>Saved on this device</span></div>
-            <div id="profileGrid" class="profile-grid"></div>
-          </div>
-          <div class="profile-category">
-            <div class="category-heading"><h2>Starting points</h2><span>Neutral templates—not measurement claims</span></div>
-            <div id="starterProfileGrid" class="profile-grid compact-grid"></div>
-          </div>
-        </section>
-
         <section class="app-view queue-view" data-view-panel="queue" aria-labelledby="queueTitle">
           <div class="page-heading">
             <div><p class="eyebrow">UP NEXT</p><h1 id="queueTitle">Queue</h1><p class="heading-note" id="queueSubtitle">Resume exactly where you stopped.</p></div>
@@ -379,7 +425,7 @@
           <div class="settings-grid">
             <section class="settings-card">
               <div class="settings-card-heading"><div><span>01</span><h2>Appearance</h2></div><small>Make the workspace comfortable.</small></div>
-              <label class="setting-row"><span><strong>Theme</strong><small>Graphite or high-contrast light</small></span><select id="themeSelect" class="select-control"><option value="dark">Graphite</option><option value="light">Studio light</option></select></label>
+              <label class="setting-row"><span><strong>Theme</strong><small>Studio light by default, graphite when wanted</small></span><select id="themeSelect" class="select-control"><option value="light">Studio light</option><option value="dark">Graphite</option></select></label>
               <label class="setting-row"><span><strong>High contrast</strong><small>Stronger edges and text contrast</small></span><span class="switch"><input id="highContrastInput" type="checkbox"><span></span></span></label>
               <label class="setting-row"><span><strong>Reduce motion</strong><small>Limit animated meters and transitions</small></span><span class="switch"><input id="reduceMotionInput" type="checkbox"><span></span></span></label>
             </section>
