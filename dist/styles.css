@@ -2319,6 +2319,19 @@ html.capture-unsupported #chooseTabSource .source-option-action::after {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.copy-pairing-code {
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--violet) 46%, transparent);
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: color-mix(in srgb, var(--violet) 11%, transparent);
+  color: var(--violet-soft, #b8a8ff);
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+.copy-pairing-code:hover { background: color-mix(in srgb, var(--violet) 20%, transparent); }
 .capture-support-note.is-unsupported,
 .capture-support-note.unsupported,
 .capture-support-note.warning,

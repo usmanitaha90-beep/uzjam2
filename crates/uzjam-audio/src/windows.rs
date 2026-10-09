@@ -12,6 +12,7 @@ use crate::{
 };
 use bytemuck::{cast_slice, cast_slice_mut};
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -33,6 +34,45 @@ pub struct WasapiBackend;
 impl WasapiBackend {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Opens an output stream whose PCM arrives from a trusted process bridge.
+    ///
+    /// WASAPI stays isolated in this adapter: the desktop host only supplies
+    /// interleaved float samples and the platform-neutral DSP processor.
+    pub fn open_external_processing_stream(
+        &self,
+        output_device_id: String,
+        config: StreamConfig,
+        processor: Box<dyn AudioProcessor>,
+    ) -> Result<(Box<dyn AudioStream>, ExternalPcmInput), AudioError> {
+        if output_device_id.trim().is_empty() {
+            return Err(AudioError::DeviceNotFound(
+                "output endpoint id is empty".into(),
+            ));
+        }
+        if config.format != SampleFormat::F32 {
+            return Err(AudioError::UnsupportedConfiguration(
+                "the external WASAPI route accepts interleaved f32 PCM only".into(),
+            ));
+        }
+        if config.channels != 2 {
+            return Err(AudioError::UnsupportedConfiguration(
+                "the external WASAPI route currently renders stereo PCM".into(),
+            ));
+        }
+        if config.exclusive {
+            return Err(AudioError::UnsupportedConfiguration(
+                "the browser-tab route uses shared-mode WASAPI output".into(),
+            ));
+        }
+        let route = AudioRoute {
+            source_device_id: "uzjam-browser-extension".into(),
+            source_kind: AudioSourceKind::ExternalStream,
+            output_device_id,
+        };
+        let (stream, input) = WasapiExternalStream::new(route, config, processor);
+        Ok((Box::new(stream), input))
     }
 }
 
@@ -97,6 +137,7 @@ impl AudioBackend for WasapiBackend {
             let direction = match kind {
                 AudioSourceKind::Input => Direction::Capture,
                 AudioSourceKind::SystemLoopback => Direction::Render,
+                AudioSourceKind::ExternalStream => return Ok(None),
             };
             Ok(default_device(direction)?.map(|device| source_from_device(device, kind)))
         })
@@ -759,6 +800,11 @@ impl CaptureEndpoint {
         let expected_direction = match route.source_kind {
             AudioSourceKind::Input => Direction::Capture,
             AudioSourceKind::SystemLoopback => Direction::Render,
+            AudioSourceKind::ExternalStream => {
+                return Err(AudioError::UnsupportedConfiguration(
+                    "external PCM must use the external WASAPI stream".into(),
+                ));
+            }
         };
         if device.get_direction() != expected_direction {
             return Err(AudioError::UnsupportedConfiguration(format!(
@@ -898,6 +944,510 @@ impl CaptureEndpoint {
         }
         Ok(())
     }
+}
+
+const EXTERNAL_PACKET_QUEUE: usize = 96;
+const MAX_EXTERNAL_PACKET_SAMPLES: usize = 262_144;
+
+struct ExternalPcmPacket {
+    samples: Vec<f32>,
+    sample_rate_hz: u32,
+    channels: u16,
+}
+
+/// Non-blocking input handle for a WASAPI stream backed by external PCM.
+///
+/// A full queue drops the newest packet instead of blocking the browser bridge
+/// or the real-time render worker.
+#[derive(Clone)]
+pub struct ExternalPcmInput {
+    sender: mpsc::SyncSender<ExternalPcmPacket>,
+    telemetry: Arc<SharedTelemetry>,
+    accepting: Arc<AtomicBool>,
+}
+
+impl ExternalPcmInput {
+    pub fn push_interleaved(
+        &self,
+        samples: Vec<f32>,
+        sample_rate_hz: u32,
+        channels: u16,
+    ) -> Result<(), AudioError> {
+        if !self.accepting.load(Ordering::Acquire) {
+            return Err(AudioError::InvalidState(
+                "the external audio route is not running".into(),
+            ));
+        }
+        if !(8_000..=384_000).contains(&sample_rate_hz) {
+            return Err(AudioError::UnsupportedConfiguration(format!(
+                "external sample rate {sample_rate_hz} Hz is outside the supported range"
+            )));
+        }
+        if channels == 0 || channels > 8 {
+            return Err(AudioError::UnsupportedConfiguration(format!(
+                "external channel count {channels} is unsupported"
+            )));
+        }
+        if samples.is_empty()
+            || samples.len() > MAX_EXTERNAL_PACKET_SAMPLES
+            || !samples.len().is_multiple_of(channels as usize)
+        {
+            return Err(AudioError::UnsupportedConfiguration(
+                "external PCM packet has an invalid length".into(),
+            ));
+        }
+        let frames = samples.len() / channels as usize;
+        match self.sender.try_send(ExternalPcmPacket {
+            samples,
+            sample_rate_hz,
+            channels,
+        }) {
+            Ok(()) => Ok(()),
+            Err(mpsc::TrySendError::Full(_)) => {
+                self.telemetry
+                    .dropped_frames
+                    .fetch_add(frames as u64, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => Err(AudioError::InvalidState(
+                "the external audio route has stopped".into(),
+            )),
+        }
+    }
+}
+
+struct WasapiExternalStream {
+    route: AudioRoute,
+    config: StreamConfig,
+    processor: Option<Box<dyn AudioProcessor>>,
+    receiver: Option<mpsc::Receiver<ExternalPcmPacket>>,
+    input: ExternalPcmInput,
+    stop_requested: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
+    telemetry: Arc<SharedTelemetry>,
+    last_error: Arc<Mutex<Option<AudioError>>>,
+    worker: Option<JoinHandle<WorkerExit>>,
+}
+
+impl WasapiExternalStream {
+    fn new(
+        route: AudioRoute,
+        config: StreamConfig,
+        processor: Box<dyn AudioProcessor>,
+    ) -> (Self, ExternalPcmInput) {
+        let telemetry = Arc::new(SharedTelemetry::new(
+            config,
+            queue_capacity_frames(config) as u32,
+        ));
+        let accepting = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::sync_channel(EXTERNAL_PACKET_QUEUE);
+        let input = ExternalPcmInput {
+            sender,
+            telemetry: Arc::clone(&telemetry),
+            accepting: Arc::clone(&accepting),
+        };
+        (
+            Self {
+                route,
+                config,
+                processor: Some(processor),
+                receiver: Some(receiver),
+                input: input.clone(),
+                stop_requested: Arc::new(AtomicBool::new(false)),
+                state: Arc::new(AtomicU8::new(StreamState::Idle as u8)),
+                telemetry,
+                last_error: Arc::new(Mutex::new(None)),
+                worker: None,
+            },
+            input,
+        )
+    }
+
+    fn restore_finished_worker(&mut self) -> Result<(), AudioError> {
+        let Some(worker) = self.worker.take() else {
+            return Ok(());
+        };
+        let exit = worker
+            .join()
+            .map_err(|_| AudioError::StreamFailure("external WASAPI worker panicked".into()))?;
+        self.processor = Some(exit.processor);
+        exit.result
+    }
+}
+
+impl AudioStream for WasapiExternalStream {
+    fn route(&self) -> &AudioRoute {
+        &self.route
+    }
+
+    fn config(&self) -> StreamConfig {
+        self.config
+    }
+
+    fn start(&mut self) -> Result<(), AudioError> {
+        if matches!(self.state(), StreamState::Running | StreamState::Starting) {
+            return Ok(());
+        }
+        let processor = self.processor.take().ok_or_else(|| {
+            AudioError::InvalidState("the external stream cannot be restarted".into())
+        })?;
+        let receiver = self.receiver.take().ok_or_else(|| {
+            AudioError::InvalidState("the external PCM receiver is unavailable".into())
+        })?;
+        self.stop_requested.store(false, Ordering::Release);
+        self.telemetry.reset();
+        self.state
+            .store(StreamState::Starting as u8, Ordering::Release);
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+
+        let route = self.route.clone();
+        let config = self.config;
+        let stop_requested = Arc::clone(&self.stop_requested);
+        let state = Arc::clone(&self.state);
+        let telemetry = Arc::clone(&self.telemetry);
+        let last_error = Arc::clone(&self.last_error);
+        let accepting = Arc::clone(&self.input.accepting);
+        let (started_tx, started_rx) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("uzjam-browser-audio".into())
+            .spawn(move || {
+                external_worker_entry(
+                    route,
+                    config,
+                    processor,
+                    receiver,
+                    stop_requested,
+                    state,
+                    telemetry,
+                    last_error,
+                    accepting,
+                    started_tx,
+                )
+            })
+            .map_err(|error| AudioError::StreamFailure(format!("start browser audio: {error}")))?;
+        self.worker = Some(worker);
+
+        match started_rx.recv_timeout(START_TIMEOUT) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => {
+                self.stop_requested.store(true, Ordering::Release);
+                let _ = self.restore_finished_worker();
+                Err(error)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.stop_requested.store(true, Ordering::Release);
+                Err(AudioError::Timeout(
+                    "the selected output did not become ready within 5 seconds".into(),
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.stop_requested.store(true, Ordering::Release);
+                let error = self.take_error().unwrap_or_else(|| {
+                    AudioError::StreamFailure("browser audio stopped during startup".into())
+                });
+                let _ = self.restore_finished_worker();
+                Err(error)
+            }
+        }
+    }
+
+    fn stop(&mut self) -> Result<(), AudioError> {
+        self.input.accepting.store(false, Ordering::Release);
+        self.stop_requested.store(true, Ordering::Release);
+        if self.worker.is_none() {
+            self.state
+                .store(StreamState::Stopped as u8, Ordering::Release);
+            return Ok(());
+        }
+        self.state
+            .store(StreamState::Stopping as u8, Ordering::Release);
+        let result = self.restore_finished_worker();
+        self.state.store(
+            if result.is_ok() {
+                StreamState::Stopped
+            } else {
+                StreamState::Failed
+            } as u8,
+            Ordering::Release,
+        );
+        result
+    }
+
+    fn state(&self) -> StreamState {
+        decode_state(self.state.load(Ordering::Acquire))
+    }
+
+    fn telemetry(&self) -> StreamTelemetry {
+        self.telemetry.snapshot(self.state())
+    }
+
+    fn take_error(&mut self) -> Option<AudioError> {
+        self.last_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl Drop for WasapiExternalStream {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn external_worker_entry(
+    route: AudioRoute,
+    config: StreamConfig,
+    mut processor: Box<dyn AudioProcessor>,
+    receiver: mpsc::Receiver<ExternalPcmPacket>,
+    stop_requested: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
+    telemetry: Arc<SharedTelemetry>,
+    last_error: Arc<Mutex<Option<AudioError>>>,
+    accepting: Arc<AtomicBool>,
+    started_tx: mpsc::Sender<Result<(), AudioError>>,
+) -> WorkerExit {
+    let mut started_tx = Some(started_tx);
+    let result = run_external_route(
+        &route,
+        config,
+        processor.as_mut(),
+        receiver,
+        &stop_requested,
+        &state,
+        &telemetry,
+        &accepting,
+        &mut started_tx,
+    );
+    processor.stopped();
+    accepting.store(false, Ordering::Release);
+    stop_requested.store(true, Ordering::Release);
+    match &result {
+        Ok(()) => state.store(StreamState::Stopped as u8, Ordering::Release),
+        Err(error) => {
+            state.store(StreamState::Failed as u8, Ordering::Release);
+            *last_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.clone());
+            if let Some(sender) = started_tx.take() {
+                let _ = sender.send(Err(error.clone()));
+            }
+        }
+    }
+    WorkerExit { processor, result }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_external_route(
+    route: &AudioRoute,
+    config: StreamConfig,
+    processor: &mut dyn AudioProcessor,
+    receiver: mpsc::Receiver<ExternalPcmPacket>,
+    stop_requested: &AtomicBool,
+    state: &AtomicU8,
+    telemetry: &SharedTelemetry,
+    accepting: &AtomicBool,
+    started_tx: &mut Option<mpsc::Sender<Result<(), AudioError>>>,
+) -> Result<(), AudioError> {
+    let _com = ComGuard::initialize()?;
+    processor.prepare(&config)?;
+    let format = WaveFormat::new(
+        32,
+        32,
+        &SampleType::Float,
+        config.sample_rate_hz as usize,
+        config.channels as usize,
+        None,
+    );
+    let endpoint = RenderEndpoint::open(&route.output_device_id, config, &format)?;
+    endpoint.start_with_silence(config.channels as usize)?;
+    let _stop_guard = StopGuard(&endpoint.audio_client);
+    telemetry
+        .render_buffer_frames
+        .store(endpoint.buffer_frames, Ordering::Relaxed);
+    telemetry.capture_buffer_frames.store(
+        config.preferred_buffer_frames.unwrap_or(128),
+        Ordering::Relaxed,
+    );
+    accepting.store(true, Ordering::Release);
+    state.store(StreamState::Running as u8, Ordering::Release);
+    if let Some(sender) = started_tx.take() {
+        let _ = sender.send(Ok(()));
+    }
+
+    let channels = config.channels as usize;
+    let capacity_samples = telemetry.queue_capacity_frames as usize * channels;
+    let target_queue_frames = (endpoint.buffer_frames as usize * 2)
+        .min(telemetry.queue_capacity_frames as usize / 2)
+        .max(endpoint.buffer_frames as usize);
+    let deadband_frames = (endpoint.buffer_frames as usize / 4).max(32);
+    let mut queue = VecDeque::<f32>::with_capacity(capacity_samples);
+    let mut render = vec![0.0_f32; endpoint.buffer_frames as usize * channels];
+    let mut input = vec![0.0_f32; (endpoint.buffer_frames as usize + 1) * channels];
+    let mut received_audio = false;
+
+    while !stop_requested.load(Ordering::Acquire) {
+        while let Ok(packet) = receiver.try_recv() {
+            let mut converted = convert_external_packet(packet, config);
+            if converted.is_empty() {
+                continue;
+            }
+            telemetry
+                .input_peak_bits
+                .store(peak_dbfs(&converted).to_bits(), Ordering::Relaxed);
+            let process_result = catch_unwind(AssertUnwindSafe(|| {
+                processor.process(&mut converted, config.channels);
+            }));
+            if process_result.is_err() {
+                return Err(AudioError::ProcessorFailure(
+                    "the browser-tab processor panicked; audio was stopped".into(),
+                ));
+            }
+            let mut clipped = 0_u64;
+            for sample in &mut converted {
+                if !sample.is_finite() {
+                    *sample = 0.0;
+                } else if sample.abs() > 1.0 {
+                    clipped += 1;
+                }
+            }
+            telemetry
+                .clipped_samples
+                .fetch_add(clipped, Ordering::Relaxed);
+            let incoming_frames = converted.len() / channels;
+            telemetry
+                .captured_frames
+                .fetch_add(incoming_frames as u64, Ordering::Relaxed);
+            if converted.len() > capacity_samples.saturating_sub(queue.len()) {
+                let overflow = converted
+                    .len()
+                    .saturating_sub(capacity_samples.saturating_sub(queue.len()));
+                let aligned = overflow.div_ceil(channels) * channels;
+                for _ in 0..aligned.min(queue.len()) {
+                    queue.pop_front();
+                }
+                telemetry
+                    .dropped_frames
+                    .fetch_add((aligned / channels) as u64, Ordering::Relaxed);
+            }
+            queue.extend(converted.into_iter().take(capacity_samples));
+        }
+
+        if endpoint.event.wait_for_event(EVENT_TIMEOUT_MS).is_err() {
+            continue;
+        }
+        let frames = endpoint
+            .audio_client
+            .get_available_space_in_frames()
+            .map_err(|error| stream_error("read browser output capacity", error))?;
+        if frames == 0 {
+            continue;
+        }
+        let output_frames = frames as usize;
+        let needed = output_frames * channels;
+        if render.len() < needed {
+            render.resize(needed, 0.0);
+        }
+        let queued_frames = queue.len() / channels;
+        telemetry
+            .queue_fill_frames
+            .store(queued_frames as u32, Ordering::Relaxed);
+        if !received_audio && queued_frames < target_queue_frames {
+            render[..needed].fill(0.0);
+        } else {
+            received_audio = true;
+            let desired_frames = if queued_frames > target_queue_frames + deadband_frames {
+                telemetry.clock_adjustments.fetch_add(1, Ordering::Relaxed);
+                output_frames + 1
+            } else if queued_frames < target_queue_frames.saturating_sub(deadband_frames)
+                && output_frames > 1
+                && queued_frames >= output_frames - 1
+            {
+                telemetry.clock_adjustments.fetch_add(1, Ordering::Relaxed);
+                output_frames - 1
+            } else {
+                output_frames
+            };
+            let desired_samples = desired_frames * channels;
+            if input.len() < desired_samples {
+                input.resize(desired_samples, 0.0);
+            }
+            let available_samples = desired_samples.min(queue.len());
+            let available_samples = available_samples - available_samples % channels;
+            for destination in &mut input[..available_samples] {
+                *destination = queue.pop_front().unwrap_or(0.0);
+            }
+            let available_frames = available_samples / channels;
+            if available_frames < desired_frames {
+                telemetry.underrun_frames.fetch_add(
+                    (desired_frames - available_frames) as u64,
+                    Ordering::Relaxed,
+                );
+            }
+            if available_frames == desired_frames {
+                resample_interleaved_linear(
+                    &input[..available_samples],
+                    available_frames,
+                    &mut render[..needed],
+                    output_frames,
+                    channels,
+                );
+            } else {
+                render[..needed].fill(0.0);
+                let copied = available_frames.min(output_frames) * channels;
+                render[..copied].copy_from_slice(&input[..copied]);
+            }
+        }
+        endpoint
+            .render_client
+            .write_to_device(frames as usize, cast_slice(&render[..needed]), None)
+            .map_err(|error| stream_error("render browser-tab audio", error))?;
+        telemetry
+            .rendered_frames
+            .fetch_add(frames as u64, Ordering::Relaxed);
+        telemetry
+            .output_peak_bits
+            .store(peak_dbfs(&render[..needed]).to_bits(), Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+fn convert_external_packet(packet: ExternalPcmPacket, config: StreamConfig) -> Vec<f32> {
+    let input_channels = packet.channels as usize;
+    let input_frames = packet.samples.len() / input_channels;
+    if input_frames == 0 {
+        return Vec::new();
+    }
+    let mut stereo = Vec::with_capacity(input_frames * 2);
+    for frame in packet.samples.chunks_exact(input_channels) {
+        let left = if frame[0].is_finite() { frame[0] } else { 0.0 };
+        let raw_right = if input_channels > 1 {
+            frame[1]
+        } else {
+            frame[0]
+        };
+        let right = if raw_right.is_finite() {
+            raw_right
+        } else {
+            0.0
+        };
+        stereo.push(left);
+        stereo.push(right);
+    }
+    if packet.sample_rate_hz == config.sample_rate_hz {
+        return stereo;
+    }
+    let output_frames = ((input_frames as u64 * config.sample_rate_hz as u64
+        + packet.sample_rate_hz as u64 / 2)
+        / packet.sample_rate_hz as u64)
+        .max(1) as usize;
+    let mut converted = vec![0.0_f32; output_frames * 2];
+    resample_interleaved_linear(&stereo, input_frames, &mut converted, output_frames, 2);
+    converted
 }
 
 struct RenderEndpoint {
@@ -1248,5 +1798,31 @@ mod tests {
         let mut output = [1.0; 6];
         resample_interleaved_linear(&[], 0, &mut output, 3, 2);
         assert_eq!(output, [0.0; 6]);
+    }
+
+    #[test]
+    fn external_mono_pcm_is_duplicated_to_stereo() {
+        let packet = ExternalPcmPacket {
+            samples: vec![0.25, -0.5],
+            sample_rate_hz: 48_000,
+            channels: 1,
+        };
+        let converted = convert_external_packet(packet, StreamConfig::default());
+        assert_eq!(converted, vec![0.25, 0.25, -0.5, -0.5]);
+    }
+
+    #[test]
+    fn external_pcm_is_resampled_to_the_dac_rate() {
+        let packet = ExternalPcmPacket {
+            samples: vec![0.0; 480 * 2],
+            sample_rate_hz: 48_000,
+            channels: 2,
+        };
+        let config = StreamConfig {
+            sample_rate_hz: 44_100,
+            ..StreamConfig::default()
+        };
+        let converted = convert_external_packet(packet, config);
+        assert_eq!(converted.len(), 441 * 2);
     }
 }

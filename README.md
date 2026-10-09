@@ -1,6 +1,6 @@
-# UZjam 0.5 — Direct Windows audio
+# UZjam 0.6 — Chrome tab audio for Windows
 
-UZjam 0.5 adds a native Windows endpoint APO so normal application playback can be EQ'd in place without a virtual cable or a second playback device. The established UI, canonical `UzjamProfile`, and portable Rust DSP remain shared. Windows-specific COM and packaging code is isolated under `windows/apo` and the Tauri endpoint bridge.
+UZjam 0.6 adds a Chrome companion extension that lets you select one exact browser tab and send its audio directly to the Windows app—no virtual cable and no screen-sharing picker. The desktop bridge feeds the selected tab into the same Rust DSP, headroom, limiter, telemetry, and WASAPI DAC output used by the native product. The established UI, canonical `UzjamProfile`, and portable Rust DSP remain shared.
 
 ## Windows quick start
 
@@ -10,6 +10,16 @@ npm run desktop:dev
 ```
 
 In the Windows app, open **Settings → Windows audio**, select the everyday playback device under **Direct output**, and enable direct EQ. The capture-to-output WASAPI route remains available as a compatibility path for live inputs or devices without a signed UZjam endpoint package.
+
+### Use one Chrome tab without a virtual cable
+
+1. Build the extension with `npm run build:extension`.
+2. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `target\extension\uzjam-tab-audio-0.6.0`.
+3. Open the UZjam desktop app, confirm your DAC under **Settings → Windows audio → Listening output**, then choose **Source → Browser tab**.
+4. Copy the 10-character pairing code shown in UZjam.
+5. Click the UZjam extension in Chrome, paste the code once, and select the exact tab you want to hear.
+
+The tab's dry Chrome playback is suppressed while capture is active. UZjam is the only playback path and sends the processed signal to the selected DAC. The WebSocket bridge listens only on `127.0.0.1`, accepts Chrome-extension origins, and requires the per-install pairing code.
 
 For local compatibility testing with a TOPPING DAC and VB-Cable, prepare a clean physical output first:
 
@@ -58,6 +68,7 @@ The user preamp and the protection budget are deliberately separate. For example
 
 ```text
 apps/web/                         Existing V2 UI and Web Audio host
+extensions/chrome/                Exact-tab Chrome capture and loopback-only PCM bridge
 src-tauri/                        Thin Windows desktop bridge and Tauri packaging
 packages/uzjam-contract/          Canonical TypeScript contract + V2 adapters
 packages/uzjam-engine-client/     Browser engine client, validation and DSP analysis
@@ -92,7 +103,7 @@ The direct audio engine is implemented and locally testable, but Windows distrib
 - Windows requires modern APOs to ship as a signed componentized driver package and to be associated by a device-specific audio-driver extension. The checked-in component INF and extension template are ready for that workflow, but a single unsigned universal INF cannot safely attach a new APO to every third-party audio driver.
 - Until a signed package is installed for the selected endpoint, the app reports **Direct component required** and keeps the explicit WASAPI compatibility route available.
 - Direct processing targets shared-mode endpoint playback. Exclusive/offload paths can bypass system effects, and the EQ remains stereo-first; additional channels receive latency-aligned pass-through.
-- The browser fallback still processes only a local file or a browser tab the user explicitly shares.
+- Chrome 116 or newer is required for extension tab capture. Chrome internal pages and protected/DRM media may reject capture.
 - The optional look-ahead limiter adds 5 ms of DSP latency. Its 4× interpolated detector is a practical safety stage, not a standards-certified ITU/EBU true-peak meter.
 - The current V2 editor exposes peak, low-shelf and high-shelf filters. The canonical engine contract also supports pass, notch, band-pass and all-pass filters; those require future editor controls for lossless round-tripping through this UI.
 - The optimized Windows executable and NSIS installer build successfully on this checkout; release machines still need the MSVC toolchain and Windows SDK.

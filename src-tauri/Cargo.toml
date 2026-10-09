@@ -1,6 +1,6 @@
 [package]
 name = "uzjam-desktop"
-version = "0.5.0"
+version = "0.6.0"
 description = "UZjam Windows desktop host"
 edition.workspace = true
 license.workspace = true
@@ -21,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 thiserror = "2"
+tungstenite = "0.28"
+getrandom = "0.3"
 uzjam-audio = { path = "../crates/uzjam-audio" }
 uzjam-core = { path = "../crates/uzjam-core" }
 uzjam-dsp = { path = "../crates/uzjam-dsp" }

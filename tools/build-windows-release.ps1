@@ -77,6 +77,7 @@ try {
     # `desktop:build` is the single source of truth for the Tauri bundle. Its
     # beforeBuildCommand also produces the current web assets.
     Invoke-Checked -Command "npm" -Arguments @("run", "desktop:build")
+    Invoke-Checked -Command "npm" -Arguments @("run", "build:extension")
     Invoke-Checked -Command "powershell" -Arguments @("-ExecutionPolicy", "Bypass", "-File", ".\tools\build-windows-apo.ps1")
   }
 
@@ -113,6 +114,19 @@ try {
     $checksumLines += "$hash  $($artifact.Name)"
   }
 
+  $extensionManifest = Get-Content -LiteralPath (Join-Path $repoRoot "extensions\chrome\manifest.json") -Raw | ConvertFrom-Json
+  $extensionSource = Join-Path $repoRoot "target\extension\uzjam-tab-audio-$($extensionManifest.version)"
+  $extensionZipSource = "$extensionSource.zip"
+  $extensionIncluded = $false
+  if ((Test-Path -LiteralPath $extensionSource) -and (Test-Path -LiteralPath $extensionZipSource)) {
+    $extensionDestination = Join-Path $outputRoot "uzjam-tab-audio-extension"
+    Copy-Item -LiteralPath $extensionSource -Destination $extensionDestination -Recurse -Force
+    $extensionZipDestination = Join-Path $outputRoot "uzjam-tab-audio-extension.zip"
+    Copy-Item -LiteralPath $extensionZipSource -Destination $extensionZipDestination
+    $checksumLines += "$(Get-Sha256Hex -Path $extensionZipDestination)  uzjam-tab-audio-extension.zip"
+    $extensionIncluded = $true
+  }
+
   $apoPackageSource = Join-Path $repoRoot "target\apo\x64\release\package"
   $apoPackageIncluded = $false
   if (Test-Path -LiteralPath $apoPackageSource) {
@@ -145,6 +159,7 @@ try {
     artifacts = @($artifacts | ForEach-Object { $_.Name })
     apoDevelopmentPackageIncluded = $apoPackageIncluded
     apoDevelopmentPackageInstallable = $false
+    chromeExtensionIncluded = $extensionIncluded
   }
   $buildInfo | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $outputRoot "build-info.json") -Encoding utf8
 

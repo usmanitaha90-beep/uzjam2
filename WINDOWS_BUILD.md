@@ -1,6 +1,6 @@
 # UZjam Windows build and run guide
 
-UZjam's Windows product is a Tauri v2 desktop shell around the shared web UI and portable Rust DSP. It offers two native paths: a preferred endpoint APO for in-place system-wide EQ with no virtual cable, plus the earlier explicit WASAPI source-to-output route as a compatibility fallback.
+UZjam's Windows product is a Tauri v2 desktop shell around the shared web UI and portable Rust DSP. It offers an exact-tab Chrome extension route with no virtual cable, a preferred endpoint APO for in-place system-wide EQ, plus the explicit WASAPI source-to-output route as a compatibility fallback.
 
 ## Prerequisites
 
@@ -27,6 +27,25 @@ npm run desktop:dev
 ```
 
 The desktop command starts the web development build and launches the native shell. Closing the window stops the active route, releases device handles, and flushes the current settings/profile snapshot.
+
+## Install the Chrome tab picker
+
+Build the unpacked extension and its distribution zip:
+
+```powershell
+npm run build:extension
+```
+
+Then:
+
+1. Open `chrome://extensions` in Chrome 116 or newer.
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and choose `target\extension\uzjam-tab-audio-0.6.0`.
+4. Pin **UZjam Tab Audio** to the Chrome toolbar.
+5. In the UZjam app, choose your DAC under **Settings → Windows audio → Listening output**.
+6. Choose **Source → Browser tab**, copy the pairing code, then click the Chrome extension and select a tab.
+
+The pairing code is generated locally, persists for this Windows user, and is stored by the extension after the first connection. Audio travels as stereo float PCM over a WebSocket bound to `127.0.0.1`; it is never uploaded. Chrome's unprocessed tab playback is suppressed while UZjam renders the processed signal to the selected DAC.
 
 For UI-only work without the native audio route:
 
@@ -98,6 +117,7 @@ The script performs a clean npm install, runs every validation gate, invokes `np
 
 - `SHA256SUMS.txt` for artifact verification;
 - `build-info.json` with tool versions, source revision, and validation status.
+- `uzjam-tab-audio-extension\` for Chrome's **Load unpacked** flow, plus a matching zip for transport.
 
 For a repeat build after dependencies and tests have already passed:
 
@@ -116,6 +136,9 @@ Do not publish a build made with `-SkipValidation` as a production release.
 ## Current Windows limitations
 
 - The direct endpoint code is complete and smoke-tested, but it is not installable on arbitrary consumer hardware until its component and per-device extension packages are cataloged, Microsoft-signed, and associated with supported driver families.
+- Exact-tab mode requires Chrome 116 or newer and the unpacked companion extension. Chrome Web Store publication is a separate distribution step.
+- Chrome internal pages, protected media, enterprise capture policies, and DRM can prevent a tab from being captured.
+- The extension route is stereo-first. It uses lightweight linear conversion when Chrome and the selected DAC expose different shared-mode sample rates.
 - Exclusive-mode or hardware-offload applications can bypass shared endpoint effects.
 - If direct mode is unavailable, the compatibility route still cannot feed loopback capture back to the same physical endpoint without duplicated dry audio. Use a distinct source/output route for that fallback.
 - Endpoint resets trigger bounded recovery of the exact last-working route when **Reconnect automatically** is enabled. Missing or renamed devices are never substituted; topology changes still require manual selection.
@@ -141,6 +164,10 @@ Confirm Windows has an enabled playback endpoint, allow desktop apps to access a
 **A route will not start**
 
 Avoid selecting the same endpoint for loopback capture and processed render, close applications holding a device in exclusive mode, then retry with the default buffer target.
+
+**The Chrome extension says UZjam is not listening**
+
+Open the desktop app first, choose **Source → Browser tab**, and confirm the pairing code matches. If the app reports a bridge error, check whether another process is using ports `39847` through `39857` on localhost.
 
 **The DAC sounds doubled, spatialized, or unexpectedly loud**
 

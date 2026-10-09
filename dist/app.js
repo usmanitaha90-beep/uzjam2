@@ -1237,7 +1237,8 @@
       requestId: 0,
       timer: 0,
       issueTitle: "",
-      issueText: ""
+      issueText: "",
+      native: false
     };
     var nativeAudio = {
       available: false,
@@ -1257,6 +1258,9 @@
       direct: {
         status: null,
         applying: false
+      },
+      extension: {
+        status: null
       }
     };
     function legacyBandFromCanonical(filter) {
@@ -1709,7 +1713,7 @@
       });
     }
     function maybeRecoverNativeAudio(status) {
-      if (!status || status.state !== "failed" || !state.settings.nativeAutoStart || nativeAudio.userStopped || nativeAudio.recovering || nativeAudio.recoveryTimer || nativeAudio.recoveryAttempts >= 5) return;
+      if (!status || status.sourceDeviceId === "uzjam-browser-extension" || status.state !== "failed" || !state.settings.nativeAutoStart || nativeAudio.userStopped || nativeAudio.recovering || nativeAudio.recoveryTimer || nativeAudio.recoveryAttempts >= 5) return;
       nativeAudio.recoveryTimer = setTimeout(attemptNativeRecovery, 750);
     }
     function startNativeAudio(automatic) {
@@ -1790,9 +1794,15 @@
     }
     function pollNativeStatus() {
       if (!nativeAudio.available) return;
-      invokeNative("native_audio_status").then(function(status) {
-        renderNativeAudioStatus(status);
-        maybeRecoverNativeAudio(status);
+      Promise.all([
+        invokeNative("native_audio_status"),
+        invokeNative("native_extension_bridge_status").catch(function() {
+          return null;
+        })
+      ]).then(function(results) {
+        renderNativeAudioStatus(results[0]);
+        maybeRecoverNativeAudio(results[0]);
+        if (results[1]) renderExtensionBridgeStatus(results[1]);
       }).catch(function(error) {
         setNativeAudioError(nativeErrorText(error));
       }).finally(function() {
@@ -1831,6 +1841,8 @@
         if (reloaded) return;
         return Promise.all([
           invokeNative("native_audio_status").then(renderNativeAudioStatus).catch(function() {
+          }),
+          invokeNative("native_extension_bridge_status").then(renderExtensionBridgeStatus).catch(function() {
           }),
           refreshNativeDevices({ silent: true })
         ]).then(function() {
@@ -2662,10 +2674,11 @@
         $("#signalSourceState").textContent = "Live";
         $("#signalSourceState").className = "safe";
       } else if (nativeAudio.running) {
-        $("#signalSourceTitle").textContent = nativeSource ? nativeSource.name : "Windows capture source";
-        $("#signalSourceMeta").textContent = nativeSource && (nativeSource.kind === "systemLoopback" || nativeSource.isLoopback) ? "WASAPI system loopback" : "WASAPI capture endpoint";
-        $("#signalSourceState").textContent = "Live";
-        $("#signalSourceState").className = "safe";
+        var browserExtensionRoute = nativeAudio.status && nativeAudio.status.sourceDeviceId === "uzjam-browser-extension";
+        $("#signalSourceTitle").textContent = browserExtensionRoute ? isTabCaptureActive() ? tabCapture.label || "Chrome tab" : "Waiting for Chrome" : nativeSource ? nativeSource.name : "Windows capture source";
+        $("#signalSourceMeta").textContent = browserExtensionRoute ? isTabCaptureActive() ? "Chrome extension \xB7 Rust DSP" : "Choose a tab from the UZjam extension" : nativeSource && (nativeSource.kind === "systemLoopback" || nativeSource.isLoopback) ? "WASAPI system loopback" : "WASAPI capture endpoint";
+        $("#signalSourceState").textContent = browserExtensionRoute && !isTabCaptureActive() ? "Connecting" : "Live";
+        $("#signalSourceState").className = browserExtensionRoute && !isTabCaptureActive() ? "violet" : "safe";
       } else if (isTabCaptureActive()) {
         $("#signalSourceTitle").textContent = "Browser tab";
         $("#signalSourceMeta").textContent = (tabCapture.status === "muted" ? "Source quiet" : "Live capture") + " \xB7 " + ((audioContext ? audioContext.sampleRate : SAMPLE_RATE_FALLBACK) / 1e3).toFixed(1).replace(".0", "") + " kHz";
@@ -3038,6 +3051,12 @@
       return addedItems;
     }
     function tabCaptureSupport() {
+      if (nativeAudio.available) {
+        var bridge = nativeAudio.extension.status;
+        if (bridge && bridge.available === false) return { supported: false, reason: bridge.lastError || "The Chrome extension bridge could not start." };
+        if (bridge && bridge.pairingCode) return { supported: true, reason: "Chrome extension pairing code: " + bridge.pairingCode };
+        return { supported: true, reason: "UZjam is starting its private Chrome extension bridge." };
+      }
       var mediaDevices = navigator.mediaDevices;
       var ua = navigator.userAgent || "";
       var brands = navigator.userAgentData && Array.isArray(navigator.userAgentData.brands) ? navigator.userAgentData.brands.map(function(brand) {
@@ -3105,8 +3124,12 @@
       option.disabled = !support.supported;
       option.setAttribute("aria-disabled", String(!support.supported));
       option.classList.toggle("is-unsupported", !support.supported);
-      optionAction.textContent = support.supported ? isTabCaptureActive() ? "Change tab" : "Choose a tab" : "Desktop only";
+      optionAction.textContent = support.supported ? isTabCaptureActive() ? "Change tab" : nativeAudio.available ? "Use extension" : "Choose a tab" : "Desktop only";
       supportText.textContent = support.reason;
+      var optionDescription = $(".source-option-copy small", option);
+      if (optionDescription) optionDescription.textContent = nativeAudio.available ? "Select your exact tab from the UZjam Chrome extension. Audio returns here for Rust DSP, headroom protection, and your chosen DAC." : "Choose Browser Tab, select the tab playing audio, and keep Share tab audio on. Choose the music tab\u2014not this UZjam tab.";
+      var copyCode = $("#copyPairingCode");
+      if (copyCode) copyCode.hidden = !(nativeAudio.available && nativeAudio.extension.status && nativeAudio.extension.status.pairingCode);
       var active = isTabCaptureActive();
       var displayState = tabCapture.requesting ? "requesting" : tabCapture.status;
       var statusBar = $("#captureStatusBar");
@@ -3115,10 +3138,10 @@
       statusBar.dataset.state = displayState;
       statusAction.disabled = false;
       if (tabCapture.requesting) {
-        $("#captureStatusTitle").textContent = active ? "Choose another browser tab" : "Waiting for your browser";
-        $("#captureStatusText").textContent = active ? "Your current tab keeps playing until a replacement is connected." : "Select Browser Tab, choose the music tab, and keep Share tab audio on.";
-        statusAction.textContent = active ? "Stop" : "Waiting\u2026";
-        statusAction.disabled = !active;
+        $("#captureStatusTitle").textContent = active ? "Choose another browser tab" : nativeAudio.available ? "Waiting for the Chrome extension" : "Waiting for your browser";
+        $("#captureStatusText").textContent = active ? "Your current tab keeps playing until a replacement is connected." : nativeAudio.available ? "Click the UZjam extension in Chrome, then choose the exact tab you want to hear." : "Select Browser Tab, choose the music tab, and keep Share tab audio on.";
+        statusAction.textContent = active || tabCapture.native ? "Stop" : "Waiting\u2026";
+        statusAction.disabled = !active && !tabCapture.native;
       } else if (tabCapture.status === "active") {
         $("#captureStatusTitle").textContent = "Browser tab connected";
         $("#captureStatusText").textContent = tabCapture.label + " \xB7 Processed through " + state.activeProfileName + ".";
@@ -3181,6 +3204,7 @@
       tabCapture.audioStream = null;
       tabCapture.label = "";
       tabCapture.startedAt = 0;
+      tabCapture.native = false;
       if (oldSource) {
         try {
           oldSource.disconnect();
@@ -3192,6 +3216,15 @@
     }
     function stopTabCapture(options) {
       options = options || {};
+      var wasNative = tabCapture.native || nativeAudio.status && nativeAudio.status.sourceDeviceId === "uzjam-browser-extension";
+      if (wasNative && nativeAudio.available) {
+        invokeNative("native_extension_audio_stop").then(function(status) {
+          nativeAudio.running = false;
+          renderNativeAudioStatus(status);
+        }).catch(function(error) {
+          setNativeAudioError(nativeErrorText(error));
+        });
+      }
       tabCapture.requestId += 1;
       tabCapture.requesting = false;
       releaseCaptureResources(options.restoreLocal !== false);
@@ -3215,6 +3248,9 @@
         renderSignal();
         announceCapture(tabCapture.issueTitle);
         return;
+      }
+      if (nativeAudio.available) {
+        return startNativeTabCapture();
       }
       var replacing = isTabCaptureActive();
       var previousStatus = tabCapture.status;
@@ -3338,6 +3374,82 @@
           showToast(detail.title, detail.text, "error");
         }
       }
+    }
+    async function startNativeTabCapture() {
+      var requestId = ++tabCapture.requestId;
+      tabCapture.requesting = true;
+      tabCapture.native = true;
+      tabCapture.status = "idle";
+      tabCapture.issueTitle = "";
+      tabCapture.issueText = "";
+      if ($("#sourceDialog").open) $("#sourceDialog").close();
+      renderCaptureState();
+      renderSignal();
+      announceCapture("Waiting for the UZjam Chrome extension");
+      try {
+        if (!nativeAudio.devices) await refreshNativeDevices({ silent: true });
+        var outputId = $("#nativeOutputDevice").value || state.settings.nativeOutputDeviceId;
+        if (!outputId) throw new Error("Connect your DAC, then choose it as the Listening output in Settings.");
+        if (state.settings.nativeDirectEnabled) {
+          state.settings.nativeDirectEnabled = false;
+          var bypass = profileForNative(engineClient.getProfileSync());
+          if (bypass && bypass.dsp) bypass.dsp.enabled = false;
+          invokeNative("native_direct_audio_apply", {
+            profile: bypass,
+            outputDeviceId: state.settings.nativeDirectOutputDeviceId || null
+          }).then(renderDirectAudioStatus).catch(function() {
+          });
+        }
+        var status = await invokeNative("native_extension_audio_start", { request: {
+          outputDeviceId: outputId,
+          preferredBufferFrames: Number($("#nativeBufferFrames").value) || 256,
+          profile: profileForNative(engineClient.getProfileSync())
+        } });
+        if (requestId !== tabCapture.requestId) return;
+        nativeAudio.userStopped = false;
+        renderNativeAudioStatus(status);
+        var bridge = await invokeNative("native_extension_bridge_status");
+        renderExtensionBridgeStatus(bridge);
+        renderCaptureState();
+        showToast("Chrome bridge is ready", "Click the UZjam extension in Chrome and choose a tab.");
+        scheduleNativeStatusPoll(250);
+      } catch (error) {
+        if (requestId !== tabCapture.requestId) return;
+        tabCapture.requesting = false;
+        tabCapture.native = false;
+        tabCapture.status = "error";
+        tabCapture.issueTitle = "Chrome bridge could not start";
+        tabCapture.issueText = nativeErrorText(error);
+        renderCaptureState();
+        renderSignal();
+        showToast(tabCapture.issueTitle, tabCapture.issueText, "error");
+      }
+    }
+    function renderExtensionBridgeStatus(status) {
+      nativeAudio.extension.status = status || null;
+      if (!status) return;
+      var extensionRoute = tabCapture.native || nativeAudio.status && nativeAudio.status.sourceDeviceId === "uzjam-browser-extension";
+      if (extensionRoute && status.streaming) {
+        var newlyActive = !isTabCaptureActive();
+        tabCapture.native = true;
+        tabCapture.requesting = false;
+        tabCapture.status = Date.now() - Number(status.lastPacketAtMs || 0) > 2500 ? "muted" : "active";
+        tabCapture.label = status.tabTitle || "Chrome tab";
+        if (!tabCapture.startedAt) tabCapture.startedAt = Date.now();
+        tabCapture.issueTitle = "";
+        tabCapture.issueText = "";
+        if (newlyActive) showToast("Chrome tab connected", "Rust DSP is sending the processed signal to your selected output.");
+      } else if (extensionRoute && status.connected) {
+        tabCapture.native = true;
+        tabCapture.requesting = true;
+      } else if (extensionRoute && tabCapture.startedAt && !status.connected) {
+        tabCapture.requesting = false;
+        tabCapture.status = "error";
+        tabCapture.issueTitle = "Chrome tab disconnected";
+        tabCapture.issueText = status.lastError || "Click the UZjam extension and choose the tab again.";
+      }
+      renderCaptureState();
+      renderSignal();
     }
     function loadTrack(index, autoplay) {
       if (isTabCaptureActive() || tabCapture.requesting || tabCapture.status === "error") stopTabCapture({ silent: true });
@@ -3908,7 +4020,7 @@
         $("#audioFileInput").click();
       });
       $("#captureStatusAction").addEventListener("click", function() {
-        if (isTabCaptureActive()) stopTabCapture();
+        if (isTabCaptureActive() || tabCapture.requesting && tabCapture.native) stopTabCapture();
         else if (tabCaptureSupport().supported) startTabCapture();
         else {
           tabCapture.status = "idle";
@@ -3918,6 +4030,15 @@
       });
       $("#captureTransportStop").addEventListener("click", function() {
         stopTabCapture();
+      });
+      $("#copyPairingCode").addEventListener("click", function() {
+        var bridge = nativeAudio.extension.status;
+        if (!bridge || !bridge.pairingCode) return;
+        navigator.clipboard.writeText(bridge.pairingCode).then(function() {
+          showToast("Pairing code copied", "Paste it into the UZjam Chrome extension once.");
+        }).catch(function() {
+          showToast("Pairing code", bridge.pairingCode);
+        });
       });
       $$(".load-audio-trigger").forEach(function(button) {
         button.addEventListener("click", function() {

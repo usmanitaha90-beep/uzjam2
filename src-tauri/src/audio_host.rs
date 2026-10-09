@@ -9,7 +9,7 @@ use uzjam_core::{UzjamProfile, ValidationSeverity};
 use uzjam_dsp::StereoEqProcessor;
 
 #[cfg(windows)]
-use uzjam_audio::WasapiBackend;
+use uzjam_audio::{ExternalPcmInput, WasapiBackend};
 
 const DEFAULT_SAMPLE_RATE_HZ: u32 = 48_000;
 const DEFAULT_BUFFER_FRAMES: u32 = 256;
@@ -31,6 +31,14 @@ pub struct NativeAudioInventory {
 #[serde(rename_all = "camelCase")]
 pub struct NativeStartRequest {
     pub source_device_id: String,
+    pub output_device_id: String,
+    pub preferred_buffer_frames: Option<u32>,
+    pub profile: UzjamProfile,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionAudioStartRequest {
     pub output_device_id: String,
     pub preferred_buffer_frames: Option<u32>,
     pub profile: UzjamProfile,
@@ -275,6 +283,8 @@ pub struct AudioHost {
     #[cfg(windows)]
     backend: WasapiBackend,
     stream: Option<Box<dyn AudioStream>>,
+    #[cfg(windows)]
+    external_input: Option<ExternalPcmInput>,
     pending_processor: Option<Arc<Mutex<Option<StereoEqProcessor>>>>,
     active_sample_rate_hz: u32,
     active_dsp_latency_frames: u32,
@@ -294,6 +304,8 @@ impl AudioHost {
             #[cfg(windows)]
             backend: WasapiBackend::new(),
             stream: None,
+            #[cfg(windows)]
+            external_input: None,
             pending_processor: None,
             active_sample_rate_hz: 0,
             active_dsp_latency_frames: 0,
@@ -406,10 +418,98 @@ impl AudioHost {
             self.active_sample_rate_hz = sample_rate_hz;
             self.active_dsp_latency_frames = dsp_latency_frames;
             self.pending_processor = Some(pending);
+            self.external_input = None;
             self.stream = Some(stream);
             self.last_request = Some(request);
             self.last_error = None;
             Ok(self.status())
+        }
+    }
+
+    pub fn start_external(
+        &mut self,
+        request: ExtensionAudioStartRequest,
+    ) -> Result<NativeAudioStatus, String> {
+        #[cfg(not(windows))]
+        {
+            let _ = request;
+            Err("Chrome tab audio is currently available on Windows only.".into())
+        }
+        #[cfg(windows)]
+        {
+            let _ = self.stop_stream();
+            validate_profile(&request.profile)?;
+            let output = self
+                .backend
+                .output_devices()
+                .map_err(audio_error)?
+                .into_iter()
+                .find(|device| device.id == request.output_device_id)
+                .ok_or_else(|| {
+                    "The selected listening output is no longer available.".to_string()
+                })?;
+            let sample_rate_hz = output
+                .supported_sample_rates
+                .first()
+                .copied()
+                .filter(|rate| (8_000..=384_000).contains(rate))
+                .unwrap_or(DEFAULT_SAMPLE_RATE_HZ);
+            let preferred_buffer_frames = request
+                .preferred_buffer_frames
+                .unwrap_or(DEFAULT_BUFFER_FRAMES)
+                .clamp(64, 4_096);
+            let config = StreamConfig {
+                sample_rate_hz,
+                channels: 2,
+                format: SampleFormat::F32,
+                exclusive: false,
+                preferred_buffer_frames: Some(preferred_buffer_frames),
+            };
+            let initial = StereoEqProcessor::from_profile(&request.profile, sample_rate_hz as f64)
+                .map_err(|error| {
+                    format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
+                })?;
+            let dsp_latency_frames = initial.latency_frames() as u32;
+            let pending = Arc::new(Mutex::new(None));
+            let processor = LiveEqProcessor::new(initial, Arc::clone(&pending), sample_rate_hz);
+            let (mut stream, input) = self
+                .backend
+                .open_external_processing_stream(output.id, config, Box::new(processor))
+                .map_err(audio_error)?;
+            if let Err(error) = stream.start() {
+                self.last_error = Some(error.to_string());
+                return Err(error.to_string());
+            }
+            self.active_sample_rate_hz = sample_rate_hz;
+            self.active_dsp_latency_frames = dsp_latency_frames;
+            self.pending_processor = Some(pending);
+            self.external_input = Some(input);
+            self.stream = Some(stream);
+            self.last_request = None;
+            self.last_error = None;
+            Ok(self.status())
+        }
+    }
+
+    pub fn push_external_pcm(
+        &self,
+        samples: Vec<f32>,
+        sample_rate_hz: u32,
+        channels: u16,
+    ) -> Result<(), String> {
+        #[cfg(not(windows))]
+        {
+            let _ = (samples, sample_rate_hz, channels);
+            Err("Chrome tab audio is currently available on Windows only.".into())
+        }
+        #[cfg(windows)]
+        {
+            let input = self.external_input.as_ref().ok_or_else(|| {
+                "Choose Browser tab in UZjam before starting capture in Chrome.".to_string()
+            })?;
+            input
+                .push_interleaved(samples, sample_rate_hz, channels)
+                .map_err(audio_error)
         }
     }
 
@@ -451,12 +551,20 @@ impl AudioHost {
     fn stop_stream(&mut self) -> Result<(), String> {
         let Some(mut stream) = self.stream.take() else {
             self.pending_processor = None;
+            #[cfg(windows)]
+            {
+                self.external_input = None;
+            }
             self.active_sample_rate_hz = 0;
             self.active_dsp_latency_frames = 0;
             return Ok(());
         };
         let result = stream.stop().map_err(audio_error);
         self.pending_processor = None;
+        #[cfg(windows)]
+        {
+            self.external_input = None;
+        }
         self.active_sample_rate_hz = 0;
         self.active_dsp_latency_frames = 0;
         if let Err(error) = &result {
@@ -553,7 +661,9 @@ fn status_from_stream(
         running,
         state,
         backend: backend.into(),
-        status_detail: if running {
+        status_detail: if running && route.source_kind == AudioSourceKind::ExternalStream {
+            "Chrome tab audio is passing through Rust DSP to the selected output.".into()
+        } else if running {
             "Rust DSP is inserted between the selected Windows endpoints.".into()
         } else if state == StreamState::Failed {
             "The Windows audio route needs attention.".into()

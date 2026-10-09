@@ -1,9 +1,14 @@
 mod audio_host;
 mod endpoint_apo;
+mod extension_bridge;
 mod storage;
 
-use audio_host::{AudioHost, NativeAudioInventory, NativeAudioStatus, NativeStartRequest};
+use audio_host::{
+    AudioHost, ExtensionAudioStartRequest, NativeAudioInventory, NativeAudioStatus,
+    NativeStartRequest,
+};
 use endpoint_apo::DirectAudioStatus;
+use extension_bridge::{ExtensionBridge, ExtensionBridgeStatus};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -14,17 +19,22 @@ use uzjam_core::UzjamProfile;
 struct AppState {
     audio: Arc<Mutex<AudioHost>>,
     store: Arc<Mutex<StateStore>>,
+    bridge: ExtensionBridge,
 }
 
 impl AppState {
     fn new(data_directory: PathBuf) -> Self {
+        let audio = Arc::new(Mutex::new(AudioHost::new()));
+        let bridge = ExtensionBridge::start(&data_directory, Arc::clone(&audio));
         Self {
-            audio: Arc::new(Mutex::new(AudioHost::new())),
+            audio,
             store: Arc::new(Mutex::new(StateStore::new(data_directory))),
+            bridge,
         }
     }
 
     fn stop_audio(&self) {
+        self.bridge.shutdown();
         if let Ok(mut audio) = self.audio.lock() {
             let _ = audio.stop();
         }
@@ -120,6 +130,43 @@ async fn native_audio_update_profile(
 }
 
 #[tauri::command]
+fn native_extension_bridge_status(state: State<'_, AppState>) -> ExtensionBridgeStatus {
+    state.bridge.status()
+}
+
+#[tauri::command]
+async fn native_extension_audio_start(
+    request: ExtensionAudioStartRequest,
+    state: State<'_, AppState>,
+) -> Result<NativeAudioStatus, String> {
+    let audio = Arc::clone(&state.audio);
+    tauri::async_runtime::spawn_blocking(move || {
+        audio
+            .lock()
+            .map_err(|_| "The audio engine state is unavailable.".to_string())?
+            .start_external(request)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+async fn native_extension_audio_stop(
+    state: State<'_, AppState>,
+) -> Result<NativeAudioStatus, String> {
+    state.bridge.stop_capture();
+    let audio = Arc::clone(&state.audio);
+    tauri::async_runtime::spawn_blocking(move || {
+        audio
+            .lock()
+            .map_err(|_| "The audio engine state is unavailable.".to_string())?
+            .stop_with_status()
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
 async fn native_direct_audio_status(
     output_device_id: Option<String>,
 ) -> Result<DirectAudioStatus, String> {
@@ -182,6 +229,7 @@ async fn native_prepare_shutdown(
     snapshot: Value,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    state.bridge.shutdown();
     let audio = Arc::clone(&state.audio);
     let store = Arc::clone(&state.store);
     tauri::async_runtime::spawn_blocking(move || {
@@ -214,6 +262,9 @@ pub fn run() {
             native_audio_stop,
             native_audio_recover,
             native_audio_update_profile,
+            native_extension_bridge_status,
+            native_extension_audio_start,
+            native_extension_audio_stop,
             native_direct_audio_status,
             native_direct_audio_apply,
             native_load_state,

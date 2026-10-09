@@ -11,7 +11,7 @@ use std::fmt;
 pub mod windows;
 
 #[cfg(windows)]
-pub use windows::WasapiBackend;
+pub use windows::{ExternalPcmInput, WasapiBackend};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +80,8 @@ pub enum AudioSourceKind {
     Input,
     /// The shared Windows/system mix of a render endpoint.
     SystemLoopback,
+    /// PCM supplied by a trusted companion such as the UZjam browser extension.
+    ExternalStream,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
