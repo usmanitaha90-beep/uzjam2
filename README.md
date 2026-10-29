@@ -1,5 +1,7 @@
 # UZjam 0.6 — Chrome tab audio for Windows
 
+Development build. Known functional and distribution gaps remain; see the [29 October 2026 audit](docs/UZJAM_AUDIT_2026-10-29.md) before using this as a release candidate. The repository includes source and build instructions; generated installers, local dependencies, and signing credentials are excluded.
+
 UZjam 0.6 adds a Chrome companion extension that lets you select one exact browser tab and send its audio directly to the Windows app—no virtual cable and no screen-sharing picker. The desktop bridge feeds the selected tab into the same Rust DSP, headroom, limiter, telemetry, and WASAPI DAC output used by the native product. The established UI, canonical `UzjamProfile`, and portable Rust DSP remain shared.
 
 ## Windows quick start
