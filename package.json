@@ -1,6 +1,6 @@
 {
-  "name": "uzjam-p0",
-  "version": "0.6.0",
+  "name": "uzjam",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -8,12 +8,13 @@
   ],
   "scripts": {
     "build": "npm run typecheck && npm run build:web",
-    "build:web": "node tools/build-web.mjs",
+    "build:web": "vite build",
+    "dev:web": "vite",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "build:release": "powershell -ExecutionPolicy Bypass -File ./tools/build-windows-release.ps1",
     "build:extension": "powershell -ExecutionPolicy Bypass -File ./tools/build-chrome-extension.ps1",
-    "typecheck": "tsc -p packages/uzjam-contract/tsconfig.json --pretty false && tsc -p packages/uzjam-engine-client/tsconfig.json --pretty false",
+    "typecheck": "tsc -p packages/uzjam-contract/tsconfig.json --pretty false && tsc -p packages/uzjam-engine-client/tsconfig.json --pretty false && tsc -p apps/studio/tsconfig.json --noEmit --pretty false",
     "test": "npm run typecheck && npm run test:engine && npm run test:web && npm run test:extension && npm run test:dsp-reference && npm run check:frontend-boundary",
     "test:engine": "tsx --test packages/uzjam-engine-client/test/*.test.ts packages/uzjam-contract/test/*.test.ts",
     "test:web": "tsx --test apps/web/test/*.test.mjs",
