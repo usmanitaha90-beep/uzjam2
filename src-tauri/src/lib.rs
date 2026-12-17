@@ -27,9 +27,9 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 use uzjam_core::{
-    export_equalizer_apo, parse_equalizer_apo, parse_frequency_response_text, smooth_curve,
-    CurvePoint, HeadphoneModel, MeasurementDataset, PresetEntry, SmoothingMode, TargetCurve,
-    UzjamProfile,
+    export_equalizer_apo_effective, parse_equalizer_apo, parse_frequency_response_text,
+    smooth_curve, CurvePoint, HeadphoneModel, MeasurementDataset, PresetEntry, SmoothingMode,
+    TargetCurve, UzjamProfile,
 };
 use uzjam_dsp::{
     analyze_headroom, analyze_profile, filter_magnitude_db, parse_wav_impulse_response,
@@ -107,6 +107,9 @@ struct FullVisualizerPayload {
     visualizer: VisualizerSnapshot,
     chain: DspChainTelemetry,
     signal_gen_running: bool,
+    /// Identifies where meter samples originate: "dsp-route" | "signal-generator" | "loopback-monitor" | "idle"
+    meter_source: String,
+    active_sample_rate_hz: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,16 +224,25 @@ async fn native_audio_recover(state: State<'_, AppState>) -> Result<NativeAudioS
 #[tauri::command]
 async fn native_audio_update_profile(
     profile: UzjamProfile,
+    audition_filter_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<NativeAudioStatus, String> {
     let audio = Arc::clone(&state.audio);
     tauri::async_runtime::spawn_blocking(move || {
-        let res = audio
+        let mut effective = profile.clone();
+        if let Some(solo_id) = audition_filter_id.as_deref() {
+            effective.dsp.chain.graphic_eq.enabled = false;
+            for f in &mut effective.filters {
+                f.enabled = f.enabled && f.id == solo_id;
+            }
+        }
+        let mut guard = audio
             .lock()
-            .map_err(|_| "The audio engine state is unavailable.".to_string())?
-            .update_profile(profile.clone())?;
-        // If Equalizer APO bridge is actively linked, live-sync transparently
-        let _ = equalizer_apo_bridge::sync(&profile, None);
+            .map_err(|_| "The audio engine state is unavailable.".to_string())?;
+        let sr = f64::from(guard.active_sample_rate_hz());
+        let res = guard.update_profile(effective)?;
+        // If Equalizer APO bridge is actively linked, live-sync exact effective/smoothed profile + Solo at actual sample rate
+        let _ = equalizer_apo_bridge::sync(&profile, sr, audition_filter_id.as_deref(), None);
         Ok(res)
     })
     .await
@@ -287,10 +299,13 @@ async fn native_direct_audio_status(
 async fn native_direct_audio_apply(
     profile: UzjamProfile,
     output_device_id: Option<String>,
+    previous_output_device_id: Option<String>,
 ) -> Result<DirectAudioStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || endpoint_apo::apply(profile, output_device_id))
-        .await
-        .map_err(join_error)?
+    tauri::async_runtime::spawn_blocking(move || {
+        endpoint_apo::apply(profile, output_device_id, previous_output_device_id)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 #[tauri::command]
@@ -417,13 +432,18 @@ fn dsp_parse_autoeq(text: String, name: String) -> Result<UzjamProfile, String> 
 #[tauri::command]
 fn dsp_export_autoeq(
     profile: UzjamProfile,
+    sample_rate_hz: Option<f64>,
+    audition_filter_id: Option<String>,
     device_selector: Option<String>,
 ) -> Result<String, String> {
-    let headroom = analyze_headroom(&profile, 48_000.0, 1024)
+    let sr = sample_rate_hz.unwrap_or(48_000.0).clamp(8_000.0, 384_000.0);
+    let headroom = analyze_headroom(&profile, sr, 1024)
         .map_err(|e| format!("Headroom analysis failed: {e:?}"))?;
-    Ok(export_equalizer_apo(
+    Ok(export_equalizer_apo_effective(
         &profile,
         headroom.effective_preamp_db,
+        headroom.smoothing_factor,
+        audition_filter_id.as_deref(),
         device_selector.as_deref(),
     ))
 }
@@ -669,13 +689,16 @@ fn visualizer_snapshot(state: State<'_, AppState>) -> Result<FullVisualizerPaylo
         .audio
         .lock()
         .map_err(|_| "Audio engine unavailable.".to_string())?;
-    let visualizer = audio.visualizer_snapshot();
+    let (visualizer, meter_source) = audio.visualizer_snapshot_with_source();
     let chain = audio.chain_telemetry();
     let signal_gen_running = audio.signal_generator_running();
+    let active_sample_rate_hz = audio.active_sample_rate_hz();
     Ok(FullVisualizerPayload {
         visualizer,
         chain,
         signal_gen_running,
+        meter_source: meter_source.to_string(),
+        active_sample_rate_hz,
     })
 }
 
@@ -853,10 +876,25 @@ async fn eq_apo_status() -> Result<EqualizerApoStatus, String> {
 #[tauri::command]
 async fn eq_apo_connect(
     profile: UzjamProfile,
+    sample_rate_hz: Option<f64>,
+    audition_filter_id: Option<String>,
     device_selector: Option<String>,
+    state: State<'_, AppState>,
 ) -> Result<EqualizerApoStatus, String> {
+    let sr = sample_rate_hz.unwrap_or_else(|| {
+        state
+            .audio
+            .lock()
+            .map(|a| f64::from(a.active_sample_rate_hz()))
+            .unwrap_or(48_000.0)
+    });
     tauri::async_runtime::spawn_blocking(move || {
-        equalizer_apo_bridge::connect(&profile, device_selector.as_deref())
+        equalizer_apo_bridge::connect(
+            &profile,
+            sr,
+            audition_filter_id.as_deref(),
+            device_selector.as_deref(),
+        )
     })
     .await
     .map_err(join_error)?
@@ -865,10 +903,25 @@ async fn eq_apo_connect(
 #[tauri::command]
 async fn eq_apo_sync(
     profile: UzjamProfile,
+    sample_rate_hz: Option<f64>,
+    audition_filter_id: Option<String>,
     device_selector: Option<String>,
+    state: State<'_, AppState>,
 ) -> Result<EqualizerApoStatus, String> {
+    let sr = sample_rate_hz.unwrap_or_else(|| {
+        state
+            .audio
+            .lock()
+            .map(|a| f64::from(a.active_sample_rate_hz()))
+            .unwrap_or(48_000.0)
+    });
     tauri::async_runtime::spawn_blocking(move || {
-        equalizer_apo_bridge::sync(&profile, device_selector.as_deref())
+        equalizer_apo_bridge::sync(
+            &profile,
+            sr,
+            audition_filter_id.as_deref(),
+            device_selector.as_deref(),
+        )
     })
     .await
     .map_err(join_error)?

@@ -476,6 +476,7 @@ fn profile_from_config(config: &UzjamApoProfileConfig) -> Result<UzjamProfile, i
             safety_margin_db: config.safety_margin_db,
             clipping_policy,
             limiter_enabled: config.limiter_enabled != 0,
+            bank_layout: None,
             chain: uzjam_core::DspChainConfig::default(),
         },
         target: None,
@@ -498,11 +499,9 @@ fn profile_from_config(config: &UzjamApoProfileConfig) -> Result<UzjamProfile, i
 }
 
 /// Encodes the portable profile into the fixed-size settings blob shared with
-/// the Windows 11 audio effects property store.
+/// the Windows 11 audio effects property store. Flattens active 10-band graphic EQ,
+/// the six Basic tone controls, and multi-slope parametric cascades into the 64-slot ABI.
 pub fn config_from_profile(profile: &UzjamProfile) -> Result<UzjamApoProfileConfig, i32> {
-    if profile.filters.len() > UZJAM_APO_MAX_FILTERS {
-        return Err(UZJAM_APO_ERROR_FILTER_COUNT);
-    }
     if profile
         .validate()
         .iter()
@@ -511,8 +510,23 @@ pub fn config_from_profile(profile: &UzjamProfile) -> Result<UzjamApoProfileConf
         return Err(UZJAM_APO_ERROR_VALUE);
     }
 
+    let mut flattened: Vec<EqFilter> = Vec::new();
+    flattened.extend(profile.dsp.chain.graphic_eq.effective_filters(1.0));
+    for filter in &profile.filters {
+        let stages = uzjam_core::filter_cascade_stages(filter);
+        for _ in 0..stages {
+            let mut single = filter.clone();
+            single.slope_db_per_oct = None;
+            flattened.push(single);
+        }
+    }
+
+    if flattened.len() > UZJAM_APO_MAX_FILTERS {
+        return Err(UZJAM_APO_ERROR_FILTER_COUNT);
+    }
+
     let mut config = UzjamApoProfileConfig {
-        filter_count: profile.filters.len() as u32,
+        filter_count: flattened.len() as u32,
         enabled: u32::from(profile.dsp.enabled),
         preamp_db: profile.dsp.preamp_db,
         manual_headroom_db: profile.dsp.manual_headroom_db,
@@ -531,7 +545,7 @@ pub fn config_from_profile(profile: &UzjamProfile) -> Result<UzjamApoProfileConf
         limiter_enabled: u32::from(profile.dsp.limiter_enabled),
         ..UzjamApoProfileConfig::default()
     };
-    for (index, filter) in profile.filters.iter().enumerate() {
+    for (index, filter) in flattened.iter().enumerate() {
         config.filters[index] = UzjamApoFilterConfig {
             enabled: u32::from(filter.enabled),
             kind: match filter.kind {

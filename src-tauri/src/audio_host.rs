@@ -7,7 +7,8 @@ use uzjam_audio::{
 };
 use uzjam_core::{UzjamProfile, ValidationSeverity};
 use uzjam_dsp::{
-    DspChainProcessor, DspChainTelemetry, SharedChainMeter, TestSignalConfig, VisualizerSnapshot,
+    DspChainProcessor, DspChainTelemetry, RealtimeAnalyzer, SharedChainMeter, TestSignalConfig,
+    VisualizerSnapshot,
 };
 
 #[cfg(windows)]
@@ -137,6 +138,8 @@ enum ProcessorPhase {
 struct LiveEqProcessor {
     phase: Option<ProcessorPhase>,
     pending: Arc<Mutex<Option<Box<DspChainProcessor>>>>,
+    meter: Arc<SharedChainMeter>,
+    analyzer: Arc<RealtimeAnalyzer>,
     crossfade_frames: u32,
 }
 
@@ -144,11 +147,17 @@ impl LiveEqProcessor {
     fn new(
         initial: DspChainProcessor,
         pending: Arc<Mutex<Option<Box<DspChainProcessor>>>>,
+        meter: Arc<SharedChainMeter>,
+        analyzer: Arc<RealtimeAnalyzer>,
         sample_rate_hz: u32,
     ) -> Self {
+        meter.set_latency_frames(initial.latency_frames() as u32);
+        analyzer.set_sample_rate(sample_rate_hz);
         Self {
             phase: Some(ProcessorPhase::Stable(Box::new(initial))),
             pending,
+            meter,
+            analyzer,
             crossfade_frames: (sample_rate_hz.saturating_mul(PROFILE_CROSSFADE_MS) / 1_000).max(1),
         }
     }
@@ -221,15 +230,21 @@ impl LiveEqProcessor {
 impl AudioProcessor for LiveEqProcessor {
     fn process(&mut self, interleaved: &mut [f32], channels: u16) {
         if let Some(next) = self.take_pending() {
+            self.meter.set_latency_frames(next.latency_frames() as u32);
             self.install(next);
         }
         if channels < 2 {
             return;
         }
 
+        let mut in_peak = [0.0_f32; 2];
+        let mut out_peak = [0.0_f32; 2];
+
         for frame in interleaved.chunks_exact_mut(channels as usize) {
             let left = if frame[0].is_finite() { frame[0] } else { 0.0 };
             let right = if frame[1].is_finite() { frame[1] } else { 0.0 };
+            in_peak[0] = in_peak[0].max(left.abs());
+            in_peak[1] = in_peak[1].max(right.abs());
             match self
                 .phase
                 .as_mut()
@@ -278,8 +293,33 @@ impl AudioProcessor for LiveEqProcessor {
                     *completed_frames = completed_frames.saturating_add(1);
                 }
             }
+            out_peak[0] = out_peak[0].max(frame[0].abs());
+            out_peak[1] = out_peak[1].max(frame[1].abs());
             self.finish_crossfade_if_ready();
         }
+
+        // Publish real-time block telemetry (input/output peaks + live compressor/limiter GR)
+        // directly from the active audio processing path with zero heap allocations.
+        let (comp_gr, lim_gr) = match self.phase.as_ref() {
+            Some(ProcessorPhase::Stable(p)) => (
+                p.compressor_gain_reduction_db() as f32,
+                p.limiter_gain_reduction_db() as f32,
+            ),
+            Some(ProcessorPhase::Crossfading { to, .. })
+            | Some(ProcessorPhase::LatencyTransition { to, .. }) => (
+                to.compressor_gain_reduction_db() as f32,
+                to.limiter_gain_reduction_db() as f32,
+            ),
+            None => (0.0, 0.0),
+        };
+        self.meter.record_block(in_peak, out_peak, comp_gr, lim_gr);
+        self.analyzer
+            .push_interleaved(interleaved, channels as usize);
+    }
+
+    fn stopped(&mut self) {
+        self.meter.reset();
+        self.analyzer.reset();
     }
 }
 
@@ -304,6 +344,7 @@ pub struct AudioHost {
     #[cfg(windows)]
     generator_pending: Option<Arc<Mutex<Option<Box<DspChainProcessor>>>>>,
     chain_meter: Arc<SharedChainMeter>,
+    route_analyzer: Arc<RealtimeAnalyzer>,
     pending_processor: Option<Arc<Mutex<Option<Box<DspChainProcessor>>>>>,
     active_sample_rate_hz: u32,
     active_dsp_latency_frames: u32,
@@ -333,6 +374,7 @@ impl AudioHost {
             #[cfg(windows)]
             generator_pending: None,
             chain_meter: Arc::new(SharedChainMeter::new()),
+            route_analyzer: Arc::new(RealtimeAnalyzer::new(DEFAULT_SAMPLE_RATE_HZ)),
             pending_processor: None,
             active_sample_rate_hz: 0,
             active_dsp_latency_frames: 0,
@@ -365,23 +407,47 @@ impl AudioHost {
         }
     }
 
-    pub fn visualizer_snapshot(&mut self) -> VisualizerSnapshot {
+    pub fn active_sample_rate_hz(&self) -> u32 {
+        if self.active_sample_rate_hz > 0 {
+            return self.active_sample_rate_hz;
+        }
+        #[cfg(windows)]
+        if let Some(gen) = &self.signal_generator {
+            return gen.sample_rate_hz();
+        }
+        #[cfg(windows)]
+        if let Some(mon) = &self.loopback_monitor {
+            let sr = mon.snapshot().sample_rate_hz;
+            if sr >= 8_000 {
+                return sr;
+            }
+        }
+        DEFAULT_SAMPLE_RATE_HZ
+    }
+
+    pub fn visualizer_snapshot_with_source(&mut self) -> (VisualizerSnapshot, &'static str) {
         #[cfg(windows)]
         {
             if let Some(gen) = &self.signal_generator {
-                return gen.snapshot();
+                return (gen.snapshot(), "signal-generator");
+            }
+            if let Some(stream) = &self.stream {
+                if stream.is_running() {
+                    return (self.route_analyzer.snapshot(), "dsp-route");
+                }
             }
             if self.loopback_monitor.is_none() {
                 self.loopback_monitor = Some(WasapiLoopbackMonitor::start(None));
             }
             if let Some(mon) = &self.loopback_monitor {
-                return mon.snapshot();
+                return (mon.snapshot(), "loopback-monitor");
             }
         }
-        VisualizerSnapshot::default()
+        (VisualizerSnapshot::default(), "idle")
     }
 
     pub fn reset_loudness(&self) {
+        self.route_analyzer.reset_loudness();
         #[cfg(windows)]
         if let Some(mon) = &self.loopback_monitor {
             mon.reset_loudness();
@@ -423,7 +489,13 @@ impl AudioHost {
             )
             .map_err(|e| format!("Could not initialize DSP chain for signal generator: {e:?}"))?;
             let pending = Arc::new(Mutex::new(None));
-            let proc = LiveEqProcessor::new(initial, Arc::clone(&pending), sr);
+            let proc = LiveEqProcessor::new(
+                initial,
+                Arc::clone(&pending),
+                Arc::clone(&self.chain_meter),
+                Arc::clone(&self.route_analyzer),
+                sr,
+            );
             let stream =
                 WasapiSignalGeneratorStream::start(output_device_id, signal_config, Box::new(proc))
                     .map_err(audio_error)?;
@@ -452,6 +524,10 @@ impl AudioHost {
                 gen.stop();
             }
             self.generator_pending = None;
+            if self.stream.is_none() {
+                self.chain_meter.reset();
+                self.route_analyzer.reset();
+            }
         }
     }
 
@@ -562,7 +638,13 @@ impl AudioHost {
             })?;
             let dsp_latency_frames = initial.latency_frames() as u32;
             let pending = Arc::new(Mutex::new(None));
-            let processor = LiveEqProcessor::new(initial, Arc::clone(&pending), sample_rate_hz);
+            let processor = LiveEqProcessor::new(
+                initial,
+                Arc::clone(&pending),
+                Arc::clone(&self.chain_meter),
+                Arc::clone(&self.route_analyzer),
+                sample_rate_hz,
+            );
             let mut stream = self
                 .backend
                 .open_processing_stream(route, config, Box::new(processor))
@@ -632,7 +714,13 @@ impl AudioHost {
             })?;
             let dsp_latency_frames = initial.latency_frames() as u32;
             let pending = Arc::new(Mutex::new(None));
-            let processor = LiveEqProcessor::new(initial, Arc::clone(&pending), sample_rate_hz);
+            let processor = LiveEqProcessor::new(
+                initial,
+                Arc::clone(&pending),
+                Arc::clone(&self.chain_meter),
+                Arc::clone(&self.route_analyzer),
+                sample_rate_hz,
+            );
             let (mut stream, input) = self
                 .backend
                 .open_external_processing_stream(output.id, config, Box::new(processor))
@@ -763,6 +851,8 @@ impl AudioHost {
         }
         self.active_sample_rate_hz = 0;
         self.active_dsp_latency_frames = 0;
+        self.chain_meter.reset();
+        self.route_analyzer.reset();
         if let Err(error) = &result {
             self.last_error = Some(error.clone());
         }

@@ -16,7 +16,7 @@ use std::sync::Arc;
 use uzjam_core::{
     filter_cascade_stages, BassEnhancerConfig, ChannelMode, ChannelRoutingConfig, CompressorConfig,
     ConvolutionConfig, CrossfeedConfig, DspModuleId, EqFilter, FilterKind, LoudnessCompConfig,
-    StereoWidthConfig, UzjamProfile, GRAPHIC_EQ_FREQUENCIES_HZ,
+    StereoWidthConfig, UzjamProfile,
 };
 
 const MAX_DELAY_MS: f64 = 50.0;
@@ -74,6 +74,48 @@ impl SharedChainMeter {
             limiter_gr: AtomicU32::new(0.0_f32.to_bits()),
             latency_frames: AtomicU32::new(0),
         }
+    }
+
+    pub fn record_block(
+        &self,
+        input_peak_linear: [f32; 2],
+        output_peak_linear: [f32; 2],
+        compressor_gr_db: f32,
+        limiter_gr_db: f32,
+    ) {
+        for ch in 0..2 {
+            let in_db = if input_peak_linear[ch] > 1e-6 {
+                20.0 * input_peak_linear[ch].log10()
+            } else {
+                -120.0
+            };
+            let out_db = if output_peak_linear[ch] > 1e-6 {
+                20.0 * output_peak_linear[ch].log10()
+            } else {
+                -120.0
+            };
+            self.input_peak[ch].store(in_db.to_bits(), Ordering::Relaxed);
+            self.output_peak[ch].store(out_db.to_bits(), Ordering::Relaxed);
+        }
+        self.compressor_gr
+            .store(compressor_gr_db.to_bits(), Ordering::Relaxed);
+        self.limiter_gr
+            .store(limiter_gr_db.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn set_latency_frames(&self, frames: u32) {
+        self.latency_frames.store(frames, Ordering::Relaxed);
+    }
+
+    pub fn reset(&self) {
+        for ch in 0..2 {
+            self.input_peak[ch].store((-120.0_f32).to_bits(), Ordering::Relaxed);
+            self.output_peak[ch].store((-120.0_f32).to_bits(), Ordering::Relaxed);
+        }
+        self.compressor_gr
+            .store(0.0_f32.to_bits(), Ordering::Relaxed);
+        self.limiter_gr.store(0.0_f32.to_bits(), Ordering::Relaxed);
+        self.latency_frames.store(0, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> DspChainTelemetry {
@@ -598,56 +640,21 @@ impl DspChainProcessor {
         let headroom = analyze_headroom(profile, sample_rate_hz, HEADROOM_SCAN_POINTS)?;
         let effective_filters = runtime_effective_filters(profile, headroom.smoothing_factor);
 
-        // Build Graphic EQ + Basic macro filters
+        // Build Graphic EQ + six canonical Basic tone filters using EXACT engine smoothing factor
         let mut graphic_filters = Vec::new();
-        if profile.dsp.enabled && profile.dsp.chain.graphic_eq.enabled {
-            let geq = &profile.dsp.chain.graphic_eq;
-            for (idx, &gain_db) in geq.bands_db.iter().enumerate() {
-                if gain_db.abs() > 0.01 {
-                    let f = EqFilter {
-                        id: format!("geq-{idx}"),
-                        enabled: true,
-                        kind: FilterKind::Peak,
-                        frequency_hz: GRAPHIC_EQ_FREQUENCIES_HZ[idx],
-                        gain_db,
-                        q: 1.414,
-                        channel: ChannelMode::Stereo,
-                        slope_db_per_oct: None,
-                    };
-                    graphic_filters.push(RuntimeFilter {
-                        coefficients: coefficients(&f, sample_rate_hz)?,
-                        channel: ChannelMode::Stereo,
-                        left: BiquadState::default(),
-                        right: BiquadState::default(),
-                    });
-                }
-            }
-            let macros = [
-                (FilterKind::LowShelf, 55.0, geq.sub_bass_db, 0.707),
-                (FilterKind::Peak, 110.0, geq.bass_db, 1.1),
-                (FilterKind::Peak, 1000.0, geq.midrange_db, 0.9),
-                (FilterKind::HighShelf, 8500.0, geq.treble_db, 0.707),
-                (FilterKind::Peak, 2800.0, geq.vocal_clarity_db, 1.25),
-            ];
-            for (i, (kind, freq, gain_db, q)) in macros.into_iter().enumerate() {
-                if gain_db.abs() > 0.01 {
-                    let f = EqFilter {
-                        id: format!("macro-{i}"),
-                        enabled: true,
-                        kind,
-                        frequency_hz: freq,
-                        gain_db,
-                        q,
-                        channel: ChannelMode::Stereo,
-                        slope_db_per_oct: None,
-                    };
-                    graphic_filters.push(RuntimeFilter {
-                        coefficients: coefficients(&f, sample_rate_hz)?,
-                        channel: ChannelMode::Stereo,
-                        left: BiquadState::default(),
-                        right: BiquadState::default(),
-                    });
-                }
+        if profile.dsp.enabled {
+            for f in profile
+                .dsp
+                .chain
+                .graphic_eq
+                .effective_filters(headroom.smoothing_factor)
+            {
+                graphic_filters.push(RuntimeFilter {
+                    coefficients: coefficients(&f, sample_rate_hz)?,
+                    channel: f.channel,
+                    left: BiquadState::default(),
+                    right: BiquadState::default(),
+                });
             }
         }
 
@@ -806,25 +813,11 @@ impl DspChainProcessor {
             out_peak[1] = out_peak[1].max(r.abs());
         }
         if let Some(m) = &self.meter {
-            for ch in 0..2 {
-                let in_db = if in_peak[ch] > 1e-6 {
-                    20.0 * in_peak[ch].log10()
-                } else {
-                    -120.0
-                };
-                let out_db = if out_peak[ch] > 1e-6 {
-                    20.0 * out_peak[ch].log10()
-                } else {
-                    -120.0
-                };
-                m.input_peak[ch].store(in_db.to_bits(), Ordering::Relaxed);
-                m.output_peak[ch].store(out_db.to_bits(), Ordering::Relaxed);
-            }
-            m.compressor_gr
-                .store((self.compressor.last_gr_db as f32).to_bits(), Ordering::Relaxed);
-            m.limiter_gr.store(
-                (self.limiter.last_gain_reduction_db() as f32).to_bits(),
-                Ordering::Relaxed,
+            m.record_block(
+                in_peak,
+                out_peak,
+                self.compressor.last_gr_db as f32,
+                self.limiter.last_gain_reduction_db() as f32,
             );
         }
     }

@@ -288,7 +288,8 @@ fn run_server(
                 &shutdown,
             ),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(80));
+                // Keep listener accept responsive without spinning CPU
+                thread::sleep(Duration::from_millis(20));
             }
             Err(error) => {
                 status
@@ -375,7 +376,7 @@ fn handle_connection(
     }
     let _ = websocket
         .get_mut()
-        .set_read_timeout(Some(Duration::from_millis(250)));
+        .set_read_timeout(Some(Duration::from_millis(50)));
     {
         let mut current = status
             .lock()
@@ -485,7 +486,11 @@ fn handle_connection(
                 if matches!(
                     error.kind(),
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
+                ) =>
+            {
+                // Keep polling tight relative to the 512-frame capture cadence (integrated from bad1ac3)
+                thread::sleep(Duration::from_millis(1));
+            }
             Err(_) => break,
         }
     }

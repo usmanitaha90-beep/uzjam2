@@ -17,6 +17,7 @@ import {
   type ManufacturerSoftware,
   type MasterVolumeState,
   type MediaSessionInfo,
+  type MeterSourceId,
   type MonitorInfo,
   type NativeAudioInventory,
   type NativeAudioStatus,
@@ -43,6 +44,7 @@ function createDefaultProfile(): UzjamProfile {
       safetyMarginDb: 0.3,
       clippingPolicy: "auto",
       limiterEnabled: false,
+      bankLayout: 10,
       chain: {
         moduleOrder: [
           "preamp",
@@ -61,10 +63,11 @@ function createDefaultProfile(): UzjamProfile {
           enabled: false,
           bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
           subBassDb: 0,
-          bassDb: 0,
-          midrangeDb: 0,
-          trebleDb: 0,
-          vocalClarityDb: 0,
+          punchDb: 0,
+          warmthDb: 0,
+          vocalFocusDb: 0,
+          trebleEnergyDb: 0,
+          airDb: 0,
         },
         bassEnhancer: {
           enabled: false,
@@ -192,6 +195,8 @@ export interface UzjamStoreValue {
   edgeStatus: EdgeWindowStatus;
   visualizer: VisualizerSnapshot;
   chainTelemetry: DspChainTelemetry;
+  meterSource: MeterSourceId;
+  activeSampleRateHz: number;
   signalGenRunning: boolean;
   signalGenConfig: TestSignalConfig;
   setSignalGenConfig: (cfg: TestSignalConfig) => void;
@@ -271,6 +276,8 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [visualizer, setVisualizer] = useState<VisualizerSnapshot>(EMPTY_VISUALIZER);
   const [chainTelemetry, setChainTelemetry] = useState<DspChainTelemetry>(EMPTY_CHAIN_METER);
+  const [meterSource, setMeterSource] = useState<MeterSourceId>("idle");
+  const [activeSampleRateHz, setActiveSampleRateHz] = useState<number>(48000);
   const [signalGenRunning, setSignalGenRunning] = useState(false);
   const [signalGenConfig, setSignalGenConfigState] = useState<TestSignalConfig>({
     kind: "sine",
@@ -281,6 +288,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  const auditionRef = useRef(auditionFilterId);
+  auditionRef.current = auditionFilterId;
+  const sampleRateRef = useRef(activeSampleRateHz);
+  sampleRateRef.current = activeSampleRateHz;
   const prefsRef = useRef(preferences);
   prefsRef.current = preferences;
   const lastDefaultDeviceRef = useRef<string | null>(null);
@@ -322,11 +333,18 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Push profile into Rust DSP + Equalizer APO + recompute authoritative Rust curve analysis
   const pushProfileToEngine = useCallback(
-    async (next: UzjamProfile, soloId: string | null) => {
+    async (next: UzjamProfile, soloId: string | null, sampleRateHz: number) => {
       if (!bridge.isTauri()) return;
       const effectiveProfile: UzjamProfile = soloId
         ? {
             ...next,
+            dsp: {
+              ...next.dsp,
+              chain: {
+                ...next.dsp.chain,
+                graphicEq: { ...next.dsp.chain.graphicEq, enabled: false },
+              },
+            },
             filters: next.filters.map((f) => ({
               ...f,
               enabled: f.id === soloId && f.enabled,
@@ -334,13 +352,13 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         : next;
       try {
-        const res = await bridge.analyzeProfile(effectiveProfile, 48000, 240);
+        const res = await bridge.analyzeProfile(effectiveProfile, sampleRateHz || 48000, 240);
         setAnalysis(res);
       } catch {
         // Ignore transient validation error while typing
       }
       try {
-        await bridge.updateAudioProfile(effectiveProfile);
+        await bridge.updateAudioProfile(next, soloId);
       } catch {
         // Engine may be idle
       }
@@ -350,10 +368,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     const t = window.setTimeout(() => {
-      void pushProfileToEngine(profile, auditionFilterId);
+      void pushProfileToEngine(profile, auditionFilterId, activeSampleRateHz);
     }, 16);
     return () => window.clearTimeout(t);
-  }, [profile, auditionFilterId, pushProfileToEngine]);
+  }, [profile, auditionFilterId, activeSampleRateHz, pushProfileToEngine]);
 
   const updateProfile = useCallback(
     (updater: (prev: UzjamProfile) => UzjamProfile, recordUndo = true) => {
@@ -598,6 +616,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (active) {
             setVisualizer(snap.visualizer);
             setChainTelemetry(snap.chain);
+            setMeterSource(snap.meterSource || "idle");
+            if (snap.activeSampleRateHz && snap.activeSampleRateHz > 0) {
+              setActiveSampleRateHz(snap.activeSampleRateHz);
+            }
             setSignalGenRunning(snap.signalGenRunning);
           }
         } catch {
@@ -873,7 +895,12 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const connectEqApo = useCallback(async () => {
     if (!bridge.isTauri()) return;
     try {
-      const st = await bridge.connectEqApo(profileRef.current, null);
+      const st = await bridge.connectEqApo(
+        profileRef.current,
+        null,
+        sampleRateRef.current,
+        auditionRef.current,
+      );
       setEqApoStatus(st);
       notify("Connected Equalizer APO Live System-Wide Bridge (config.txt backed up)", "safe");
     } catch (e) {
@@ -1002,6 +1029,8 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         edgeStatus,
         visualizer,
         chainTelemetry,
+        meterSource,
+        activeSampleRateHz,
         signalGenRunning,
         signalGenConfig,
         setSignalGenConfig,

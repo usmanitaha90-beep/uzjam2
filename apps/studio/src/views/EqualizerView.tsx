@@ -16,6 +16,7 @@ import { RotaryKnob } from "../components/RotaryKnob";
 import { StudioFader } from "../components/StudioFader";
 import { useUzjam } from "../state/useUzjamStore";
 import {
+  BASIC_TONE_CONTROLS,
   GRAPHIC_EQ_FREQUENCIES,
   type ChannelMode,
   type ClippingPolicy,
@@ -95,7 +96,7 @@ export const EqualizerView: React.FC = () => {
   };
 
   const setMacro = (
-    key: "subBassDb" | "bassDb" | "midrangeDb" | "trebleDb" | "vocalClarityDb",
+    key: "subBassDb" | "punchDb" | "warmthDb" | "vocalFocusDb" | "trebleEnergyDb" | "airDb",
     db: number,
   ) => {
     updateProfile((prev) => {
@@ -112,16 +113,17 @@ export const EqualizerView: React.FC = () => {
         enabled: false,
         bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         subBassDb: 0,
-        bassDb: 0,
-        midrangeDb: 0,
-        trebleDb: 0,
-        vocalClarityDb: 0,
+        punchDb: 0,
+        warmthDb: 0,
+        vocalFocusDb: 0,
+        trebleEnergyDb: 0,
+        airDb: 0,
       };
       prev.dsp.chain.channelRouting.balance = 0;
       prev.filters = prev.filters.map((f) => ({ ...f, gainDb: 0 }));
       return prev;
     }, true);
-    notify("Reset all EQ bands, macros, balance, and preamp to 0.0 dB", "info");
+    notify("Reset all EQ bands, tone controls, balance, and preamp to 0.0 dB", "info");
   };
 
   const addFilterAt = (freqHz: number, gainDb: number, kind: FilterKind = "peak") => {
@@ -382,11 +384,20 @@ export const EqualizerView: React.FC = () => {
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-around", flexWrap: "wrap", gap: 14, padding: "6px 0" }}>
-              <RotaryKnob label="SUB-BASS" value={geq.subBassDb} min={-12} max={12} bipolar unit="dB" onChange={(v) => setMacro("subBassDb", v)} />
-              <RotaryKnob label="BASS" value={geq.bassDb} min={-12} max={12} bipolar unit="dB" onChange={(v) => setMacro("bassDb", v)} />
-              <RotaryKnob label="MIDRANGE" value={geq.midrangeDb} min={-12} max={12} bipolar unit="dB" onChange={(v) => setMacro("midrangeDb", v)} />
-              <RotaryKnob label="VOCAL CLARITY" value={geq.vocalClarityDb} min={-12} max={12} bipolar unit="dB" onChange={(v) => setMacro("vocalClarityDb", v)} />
-              <RotaryKnob label="TREBLE" value={geq.trebleDb} min={-12} max={12} bipolar unit="dB" onChange={(v) => setMacro("trebleDb", v)} />
+              {BASIC_TONE_CONTROLS.map((ctrl) => (
+                <div key={ctrl.key} title={ctrl.detail} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                  <RotaryKnob
+                    label={ctrl.label}
+                    value={geq[ctrl.key]}
+                    min={-12}
+                    max={12}
+                    bipolar
+                    unit="dB"
+                    onChange={(v) => setMacro(ctrl.key, v)}
+                  />
+                  <span style={{ fontSize: 10, color: "var(--text-muted)" }}>{ctrl.region}</span>
+                </div>
+              ))}
               <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch" }} />
               <RotaryKnob
                 label="BALANCE"

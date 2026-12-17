@@ -3,10 +3,87 @@ import type {
   EngineAnalysis,
   EngineAnalysisRequest,
   EqFilter,
+  FilterKind,
   FrequencyResponsePoint,
+  GraphicEqConfig,
   ResponseChannel,
   UzjamProfile,
 } from "@uzjam/contract";
+
+export const GRAPHIC_EQ_FREQUENCIES_HZ = [
+  31.5, 63, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000,
+] as const;
+
+export interface BasicToneSpec {
+  id: string;
+  key: "subBassDb" | "punchDb" | "warmthDb" | "vocalFocusDb" | "trebleEnergyDb" | "airDb";
+  label: string;
+  region: string;
+  kind: FilterKind;
+  frequencyHz: number;
+  q: number;
+}
+
+export const BASIC_TONE_SPECS: readonly BasicToneSpec[] = [
+  { id: "tone-sub", key: "subBassDb", label: "Sub-bass", region: "Below 60 Hz", kind: "lowShelf", frequencyHz: 55, q: 0.707 },
+  { id: "tone-punch", key: "punchDb", label: "Punch", region: "80–140 Hz", kind: "peak", frequencyHz: 106, q: 1.7 },
+  { id: "tone-warmth", key: "warmthDb", label: "Warmth", region: "150–350 Hz", kind: "peak", frequencyHz: 230, q: 1.15 },
+  { id: "tone-vocal", key: "vocalFocusDb", label: "Vocal focus", region: "1.5–3.5 kHz", kind: "peak", frequencyHz: 2300, q: 1.15 },
+  { id: "tone-energy", key: "trebleEnergyDb", label: "Treble energy", region: "5–8 kHz", kind: "peak", frequencyHz: 6300, q: 2.1 },
+  { id: "tone-air", key: "airDb", label: "Air", region: "Above 10 kHz", kind: "highShelf", frequencyHz: 10500, q: 0.707 },
+] as const;
+
+export function filterCascadeStages(filter: EqFilter): number {
+  if (filter.kind === "lowPass" || filter.kind === "highPass") {
+    if (filter.slopeDbPerOct === 24) return 2;
+    if (filter.slopeDbPerOct === 36) return 3;
+    if (filter.slopeDbPerOct === 48) return 4;
+  }
+  return 1;
+}
+
+/**
+ * Expands enabled 10-band ISO Graphic EQ sliders and the six canonical Basic tone
+ * controls into standard EqFilter entries matching crates/uzjam-core/src/dsp_chain.rs.
+ */
+export function expandGraphicEqFilters(
+  graphicEq: Partial<GraphicEqConfig> | undefined,
+  smoothingFactor = 1,
+): EqFilter[] {
+  if (!graphicEq || !graphicEq.enabled) return [];
+  const factor = Math.min(1, Math.max(0, smoothingFactor));
+  const out: EqFilter[] = [];
+  const bands = graphicEq.bandsDb ?? [];
+  for (let i = 0; i < GRAPHIC_EQ_FREQUENCIES_HZ.length; i += 1) {
+    const raw = bands[i] ?? 0;
+    if (Number.isFinite(raw) && Math.abs(raw) > 1e-4) {
+      out.push({
+        id: `geq-${i}`,
+        enabled: true,
+        kind: "peak",
+        frequencyHz: GRAPHIC_EQ_FREQUENCIES_HZ[i]!,
+        gainDb: raw > 0 ? raw * factor : raw,
+        q: 1.414,
+        channel: "stereo",
+      });
+    }
+  }
+  for (const spec of BASIC_TONE_SPECS) {
+    const raw = graphicEq[spec.key] ?? 0;
+    if (Number.isFinite(raw) && Math.abs(raw) > 1e-4) {
+      out.push({
+        id: spec.id,
+        enabled: true,
+        kind: spec.kind,
+        frequencyHz: spec.frequencyHz,
+        gainDb: raw > 0 ? raw * factor : raw,
+        q: spec.q,
+        channel: "stereo",
+      });
+    }
+  }
+  return out;
+}
 
 const MIN_MAGNITUDE = 1e-12;
 const MIN_FREQUENCY_HZ = 20;
@@ -269,10 +346,19 @@ function prepareFilters(
   sampleRateHz: number,
   smoothingFactor: number,
 ): PreparedFilter[] {
-  return filters.map((filter) => ({
-    filter,
-    coefficients: biquadCoefficients(filter, sampleRateHz, effectiveGain(filter, smoothingFactor)),
-  }));
+  const prepared: PreparedFilter[] = [];
+  for (const filter of filters) {
+    const coefficients = biquadCoefficients(
+      filter,
+      sampleRateHz,
+      effectiveGain(filter, smoothingFactor),
+    );
+    const stages = filterCascadeStages(filter);
+    for (let s = 0; s < stages; s += 1) {
+      prepared.push({ filter, coefficients });
+    }
+  }
+  return prepared;
 }
 
 function channelSeries(
@@ -405,13 +491,18 @@ function activeFilters(profile: UzjamProfile, auditionFilterId?: string | null):
       throw new TypeError("auditionFilterId must be a non-empty string or null");
     }
   }
-  return profile.filters.filter(
+  const graphic =
+    auditionFilterId === undefined || auditionFilterId === null
+      ? expandGraphicEqFilters(profile.dsp.chain?.graphicEq, 1)
+      : [];
+  const parametric = profile.filters.filter(
     (filter) =>
       filter.enabled &&
       (auditionFilterId === undefined ||
         auditionFilterId === null ||
         filter.id === auditionFilterId),
   );
+  return graphic.concat(parametric);
 }
 
 function flatResponse(frequencies: readonly number[]): ChannelFrequencyResponse {

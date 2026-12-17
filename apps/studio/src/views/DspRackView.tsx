@@ -183,10 +183,11 @@ export const DspRackView: React.FC = () => {
             enabled: false,
             bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             subBassDb: 0,
-            bassDb: 0,
-            midrangeDb: 0,
-            trebleDb: 0,
-            vocalClarityDb: 0,
+            punchDb: 0,
+            warmthDb: 0,
+            vocalFocusDb: 0,
+            trebleEnergyDb: 0,
+            airDb: 0,
           };
           break;
         case "bassEnhancer":
@@ -322,7 +323,7 @@ export const DspRackView: React.FC = () => {
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
               {id === "graphicEq"
-                ? `10 ISO bands + 5 tone macros (${chain.graphicEq.enabled ? "Active" : "Bypassed"})`
+                ? `10 ISO bands + 6 Basic tone controls (${chain.graphicEq.enabled ? "Active" : "Bypassed"})`
                 : `${profile.filters.filter((f) => f.enabled).length} of ${profile.filters.length} parametric filters active`}
             </span>
             <button className="uz-btn sm" onClick={() => setNav("equalizer")}>

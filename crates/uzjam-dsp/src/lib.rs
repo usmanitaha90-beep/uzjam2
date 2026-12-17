@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::f64::consts::PI;
 use uzjam_core::{
     filter_cascade_stages, ChannelMode, ClippingPolicy, EqFilter, FilterKind, HeadroomMode,
-    UzjamProfile, GRAPHIC_EQ_FREQUENCIES_HZ,
+    UzjamProfile,
 };
 
 const MIN_MAGNITUDE: f64 = 1.0e-12;
@@ -287,6 +287,20 @@ impl StereoEqProcessor {
         let mut filters = Vec::new();
 
         if profile.dsp.enabled {
+            for filter in profile
+                .dsp
+                .chain
+                .graphic_eq
+                .effective_filters(headroom.smoothing_factor)
+            {
+                let coeffs = coefficients(&filter, sample_rate_hz)?;
+                filters.push(RuntimeFilter {
+                    coefficients: coeffs,
+                    channel: filter.channel,
+                    left: BiquadState::default(),
+                    right: BiquadState::default(),
+                });
+            }
             for filter in effective_filters.iter().filter(|filter| filter.enabled) {
                 let stages = filter_cascade_stages(filter);
                 let coeffs = coefficients(filter, sample_rate_hz)?;
@@ -745,56 +759,8 @@ fn prepare_response(
         return Ok(Vec::new());
     }
     let mut prepared = Vec::new();
-    // Include active 10-band Graphic EQ + Basic macros in headroom & response analysis
-    if profile.dsp.chain.graphic_eq.enabled {
-        let geq = &profile.dsp.chain.graphic_eq;
-        for (idx, &raw_gain) in geq.bands_db.iter().enumerate() {
-            if raw_gain.abs() > 0.01 {
-                let gain_db = if raw_gain > 0.0 {
-                    raw_gain * factor
-                } else {
-                    raw_gain
-                };
-                let f = EqFilter {
-                    id: format!("geq-{idx}"),
-                    enabled: true,
-                    kind: FilterKind::Peak,
-                    frequency_hz: GRAPHIC_EQ_FREQUENCIES_HZ[idx],
-                    gain_db,
-                    q: 1.414,
-                    channel: ChannelMode::Stereo,
-                    slope_db_per_oct: None,
-                };
-                prepared.push((coefficients(&f, sample_rate_hz)?, ChannelMode::Stereo));
-            }
-        }
-        let macros = [
-            (FilterKind::LowShelf, 55.0, geq.sub_bass_db, 0.707),
-            (FilterKind::Peak, 110.0, geq.bass_db, 1.1),
-            (FilterKind::Peak, 1000.0, geq.midrange_db, 0.9),
-            (FilterKind::HighShelf, 8500.0, geq.treble_db, 0.707),
-            (FilterKind::Peak, 2800.0, geq.vocal_clarity_db, 1.25),
-        ];
-        for (i, (kind, freq, raw_gain, q)) in macros.into_iter().enumerate() {
-            if raw_gain.abs() > 0.01 {
-                let gain_db = if raw_gain > 0.0 {
-                    raw_gain * factor
-                } else {
-                    raw_gain
-                };
-                let f = EqFilter {
-                    id: format!("macro-{i}"),
-                    enabled: true,
-                    kind,
-                    frequency_hz: freq,
-                    gain_db,
-                    q,
-                    channel: ChannelMode::Stereo,
-                    slope_db_per_oct: None,
-                };
-                prepared.push((coefficients(&f, sample_rate_hz)?, ChannelMode::Stereo));
-            }
-        }
+    for f in profile.dsp.chain.graphic_eq.effective_filters(factor) {
+        prepared.push((coefficients(&f, sample_rate_hz)?, f.channel));
     }
 
     for filter in profile.filters.iter().filter(|filter| filter.enabled) {
@@ -1003,7 +969,13 @@ fn headroom_frequency_grid(profile: &UzjamProfile, sample_rate_hz: f64, points: 
     for i in 1..256 {
         frequencies.push(nyquist * i as f64 / 256.0);
     }
-    for filter in profile.filters.iter().filter(|filter| filter.enabled) {
+    let graphic_filters = profile.dsp.chain.graphic_eq.effective_filters(1.0);
+    for filter in profile
+        .filters
+        .iter()
+        .filter(|filter| filter.enabled)
+        .chain(graphic_filters.iter())
+    {
         if let Ok(frequency) = effective_filter_frequency_hz(filter.frequency_hz, sample_rate_hz) {
             frequencies.push(frequency);
             let width = (frequency / filter.q.max(1.0)).max(sample_rate_hz * 1e-12);
@@ -1147,6 +1119,7 @@ mod tests {
                 safety_margin_db: 0.3,
                 clipping_policy: ClippingPolicy::Auto,
                 limiter_enabled: false,
+                bank_layout: None,
                 chain: uzjam_core::DspChainConfig::default(),
             },
             target: None,

@@ -41,10 +41,11 @@ export interface GraphicEqConfig {
   enabled: boolean;
   bandsDb: number[]; // 10 ISO bands
   subBassDb: number;
-  bassDb: number;
-  midrangeDb: number;
-  trebleDb: number;
-  vocalClarityDb: number;
+  punchDb: number;
+  warmthDb: number;
+  vocalFocusDb: number;
+  trebleEnergyDb: number;
+  airDb: number;
 }
 
 export interface BassEnhancerConfig {
@@ -123,6 +124,7 @@ export interface DspSettings {
   safetyMarginDb: number;
   clippingPolicy: ClippingPolicy;
   limiterEnabled: boolean;
+  bankLayout?: 10 | 15 | 30 | null;
   chain: DspChainConfig;
 }
 
@@ -216,10 +218,14 @@ export interface DspChainTelemetry {
   latencyFrames: number;
 }
 
+export type MeterSourceId = "dsp-route" | "signal-generator" | "loopback-monitor" | "browser-audio" | "idle";
+
 export interface FullVisualizerPayload {
   visualizer: VisualizerSnapshot;
   chain: DspChainTelemetry;
   signalGenRunning: boolean;
+  meterSource: MeterSourceId;
+  activeSampleRateHz: number;
 }
 
 export type DeviceTransport =
@@ -293,6 +299,7 @@ export interface DirectAudioStatus {
   configured: boolean;
   runtimeVerified: boolean;
   outputDeviceId?: string | null;
+  unsupportedModules: string[];
   statusDetail: string;
   lastError?: string | null;
 }
@@ -300,10 +307,12 @@ export interface DirectAudioStatus {
 export interface EqualizerApoStatus {
   installed: boolean;
   linked: boolean;
+  runtimeVerified: boolean;
   backupExists: boolean;
   configDir?: string | null;
   configPath?: string | null;
   activeFilePath?: string | null;
+  unsupportedModules: string[];
   statusDetail: string;
   lastError?: string | null;
 }
@@ -578,6 +587,15 @@ export const GRAPHIC_EQ_FREQUENCIES = [
   31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,
 ] as const;
 
+export const BASIC_TONE_CONTROLS = [
+  { key: "subBassDb", label: "SUB-BASS", region: "Below 60 Hz", detail: "Weight below 60 Hz (Low-shelf @ 55 Hz)" },
+  { key: "punchDb", label: "PUNCH", region: "80–140 Hz", detail: "Impact around 80–140 Hz (Peak @ 106 Hz)" },
+  { key: "warmthDb", label: "WARMTH", region: "150–350 Hz", detail: "Body around 150–350 Hz (Peak @ 230 Hz)" },
+  { key: "vocalFocusDb", label: "VOCAL FOCUS", region: "1.5–3.5 kHz", detail: "Presence around 1.5–3.5 kHz (Peak @ 2.3 kHz)" },
+  { key: "trebleEnergyDb", label: "TREBLE ENERGY", region: "5–8 kHz", detail: "Brightness around 5–8 kHz (Peak @ 6.3 kHz)" },
+  { key: "airDb", label: "AIR", region: "Above 10 kHz", detail: "Openness above 10 kHz (High-shelf @ 10.5 kHz)" },
+] as const;
+
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: "master-output", title: "Output Device & Master Volume", visible: true, span: 1 },
   { id: "eq-status", title: "Equalizer & DSP Status", visible: true, span: 1 },
@@ -590,7 +608,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
 ];
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  theme: "reference-studio",
+  theme: "light-studio",
   customAccent: "",
   meterStyle: "studio-blue",
   graphColor: "",

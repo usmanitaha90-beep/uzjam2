@@ -10,6 +10,7 @@ pub struct DirectAudioStatus {
     pub configured: bool,
     pub runtime_verified: bool,
     pub output_device_id: Option<String>,
+    pub unsupported_modules: Vec<String>,
     pub status_detail: String,
     pub last_error: Option<String>,
 }
@@ -23,6 +24,7 @@ pub fn status(output_device_id: Option<String>) -> Result<DirectAudioStatus, Str
         configured: false,
         runtime_verified: false,
         output_device_id,
+        unsupported_modules: Vec::new(),
         status_detail: "Direct system audio is available on Windows 11.".to_string(),
         last_error: None,
     })
@@ -32,6 +34,7 @@ pub fn status(output_device_id: Option<String>) -> Result<DirectAudioStatus, Str
 pub fn apply(
     _profile: uzjam_core::UzjamProfile,
     output_device_id: Option<String>,
+    _previous_output_device_id: Option<String>,
 ) -> Result<DirectAudioStatus, String> {
     status(output_device_id)
 }
@@ -276,6 +279,7 @@ mod windows_impl {
                 configured: false,
                 runtime_verified: false,
                 output_device_id,
+                unsupported_modules: Vec::new(),
                 status_detail: "Direct processing is not installed for this output device."
                     .to_string(),
                 last_error: None,
@@ -292,6 +296,7 @@ mod windows_impl {
                     configured,
                     runtime_verified: false,
                     output_device_id,
+                    unsupported_modules: Vec::new(),
                     status_detail: if configured {
                         "Direct EQ is configured for this output. Runtime processing cannot be verified; Windows effects or exclusive playback may bypass it.".to_string()
                     } else {
@@ -307,17 +312,42 @@ mod windows_impl {
                 configured: false,
                 runtime_verified: false,
                 output_device_id,
+                unsupported_modules: Vec::new(),
                 status_detail: "The direct component is installed but unavailable.".to_string(),
                 last_error: Some(error),
             }),
         }
     }
 
+    /// Explicitly bypasses a previously active endpoint so switching Direct outputs
+    /// never leaves an earlier endpoint's EQ enabled (Audit Finding #9).
+    fn bypass_previous_endpoint(previous_id: &str) {
+        let Ok(prev_endpoint) = endpoint(Some(previous_id)) else {
+            return;
+        };
+        if !component_is_attached(&prev_endpoint).unwrap_or(false) {
+            return;
+        }
+        if let Ok(store) = effect_store(&prev_endpoint, true) {
+            let bypassed = UzjamApoProfileConfig {
+                enabled: 0,
+                ..UzjamApoProfileConfig::default()
+            };
+            let _ = write_profile(&store, &bypassed);
+        }
+    }
+
     pub fn apply(
         profile: UzjamProfile,
         output_device_id: Option<String>,
+        previous_output_device_id: Option<String>,
     ) -> Result<DirectAudioStatus, String> {
         let _apartment = ComApartment::initialize()?;
+        if let Some(prev_id) = previous_output_device_id.as_deref() {
+            if !prev_id.is_empty() && Some(prev_id) != output_device_id.as_deref() {
+                bypass_previous_endpoint(prev_id);
+            }
+        }
         let endpoint = endpoint(output_device_id.as_deref())?;
         if !component_is_attached(&endpoint)? {
             return Err(
@@ -325,8 +355,16 @@ mod windows_impl {
                     .to_string(),
             );
         }
+        let unsupported_modules: Vec<String> = profile
+            .dsp
+            .chain
+            .unsupported_in_native_apo()
+            .into_iter()
+            .map(String::from)
+            .collect();
         let config = config_from_profile(&profile).map_err(|_| {
-            "The current EQ profile cannot be sent to the audio component.".to_string()
+            "The current EQ profile exceeds the 64-stage endpoint APO capacity or is invalid."
+                .to_string()
         })?;
         let store = effect_store(&endpoint, true)?;
         write_profile(&store, &config)?;
@@ -337,6 +375,7 @@ mod windows_impl {
             configured: config.enabled != 0,
             runtime_verified: false,
             output_device_id,
+            unsupported_modules,
             status_detail: if config.enabled != 0 {
                 "Direct EQ settings were saved to this output. Runtime processing has not been verified.".to_string()
             } else {

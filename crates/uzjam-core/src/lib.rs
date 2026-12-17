@@ -3,11 +3,14 @@ pub mod dsp_chain;
 pub mod headphones;
 pub mod presets;
 
-pub use autoeq::{export_equalizer_apo, filter_cascade_stages, parse_equalizer_apo};
+pub use autoeq::{
+    export_equalizer_apo, export_equalizer_apo_effective, filter_cascade_stages,
+    parse_equalizer_apo,
+};
 pub use dsp_chain::{
-    BassEnhancerConfig, ChannelRoutingConfig, CompressorConfig, ConvolutionConfig, CrossfeedConfig,
-    DspChainConfig, DspModuleId, GraphicEqConfig, LoudnessCompConfig, StereoWidthConfig,
-    GRAPHIC_EQ_FREQUENCIES_HZ,
+    BassEnhancerConfig, BasicToneSpec, ChannelRoutingConfig, CompressorConfig, ConvolutionConfig,
+    CrossfeedConfig, DspChainConfig, DspModuleId, GraphicEqConfig, LoudnessCompConfig,
+    StereoWidthConfig, BASIC_TONE_SPECS, GRAPHIC_EQ_FREQUENCIES_HZ,
 };
 pub use headphones::{
     builtin_target_curves, default_headphone_collection, interpolate_curve_db,
@@ -97,6 +100,9 @@ pub struct DspSettings {
     pub safety_margin_db: f64,
     pub clipping_policy: ClippingPolicy,
     pub limiter_enabled: bool,
+    /// Selected Advanced band-bank layout (10, 15, or 30), preserved across save/load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank_layout: Option<u8>,
     /// Modular DSP signal chain configuration (advanced modules disabled by default).
     #[serde(default)]
     pub chain: DspChainConfig,
@@ -112,6 +118,7 @@ impl Default for DspSettings {
             safety_margin_db: 0.3,
             clipping_policy: ClippingPolicy::Auto,
             limiter_enabled: false,
+            bank_layout: None,
             chain: DspChainConfig::default(),
         }
     }

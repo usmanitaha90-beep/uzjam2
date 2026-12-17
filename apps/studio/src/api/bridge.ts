@@ -92,8 +92,18 @@ export const bridge = {
     }),
   parseAutoEq: (text: string, name: string) =>
     invoke<UzjamProfile>("dsp_parse_autoeq", { text, name }),
-  exportAutoEq: (profile: UzjamProfile, deviceSelector?: string | null) =>
-    invoke<string>("dsp_export_autoeq", { profile, deviceSelector: deviceSelector ?? null }),
+  exportAutoEq: (
+    profile: UzjamProfile,
+    deviceSelector?: string | null,
+    sampleRateHz?: number | null,
+    auditionFilterId?: string | null,
+  ) =>
+    invoke<string>("dsp_export_autoeq", {
+      profile,
+      sampleRateHz: sampleRateHz ?? null,
+      auditionFilterId: auditionFilterId ?? null,
+      deviceSelector: deviceSelector ?? null,
+    }),
   parseMeasurement: (text: string, sourceLabel: string) =>
     invoke<MeasurementDataset>("dsp_parse_measurement", { text, sourceLabel }),
   smoothCurve: (points: CurvePoint[], mode: SmoothingMode) =>
@@ -126,8 +136,11 @@ export const bridge = {
   }) => invoke<NativeAudioStatus>("native_audio_start", { request }),
   stopAudioRoute: () => invoke<NativeAudioStatus>("native_audio_stop"),
   recoverAudioRoute: () => invoke<NativeAudioStatus>("native_audio_recover"),
-  updateAudioProfile: (profile: UzjamProfile) =>
-    invoke<NativeAudioStatus>("native_audio_update_profile", { profile }),
+  updateAudioProfile: (profile: UzjamProfile, auditionFilterId?: string | null) =>
+    invoke<NativeAudioStatus>("native_audio_update_profile", {
+      profile,
+      auditionFilterId: auditionFilterId ?? null,
+    }),
   getExtensionBridgeStatus: () => invoke<ExtensionBridgeStatus>("native_extension_bridge_status"),
   startExtensionAudio: (request: {
     outputDeviceId: string;
@@ -139,22 +152,41 @@ export const bridge = {
     invoke<DirectAudioStatus>("native_direct_audio_status", {
       outputDeviceId: outputDeviceId ?? null,
     }),
-  applyDirectApo: (profile: UzjamProfile, outputDeviceId?: string | null) =>
+  applyDirectApo: (
+    profile: UzjamProfile,
+    outputDeviceId?: string | null,
+    previousOutputDeviceId?: string | null,
+  ) =>
     invoke<DirectAudioStatus>("native_direct_audio_apply", {
       profile,
       outputDeviceId: outputDeviceId ?? null,
+      previousOutputDeviceId: previousOutputDeviceId ?? null,
     }),
 
   // Equalizer APO Live System-Wide Bridge
   getEqApoStatus: () => invoke<EqualizerApoStatus>("eq_apo_status"),
-  connectEqApo: (profile: UzjamProfile, deviceSelector?: string | null) =>
+  connectEqApo: (
+    profile: UzjamProfile,
+    deviceSelector?: string | null,
+    sampleRateHz?: number | null,
+    auditionFilterId?: string | null,
+  ) =>
     invoke<EqualizerApoStatus>("eq_apo_connect", {
       profile,
+      sampleRateHz: sampleRateHz ?? null,
+      auditionFilterId: auditionFilterId ?? null,
       deviceSelector: deviceSelector ?? null,
     }),
-  syncEqApo: (profile: UzjamProfile, deviceSelector?: string | null) =>
+  syncEqApo: (
+    profile: UzjamProfile,
+    deviceSelector?: string | null,
+    sampleRateHz?: number | null,
+    auditionFilterId?: string | null,
+  ) =>
     invoke<EqualizerApoStatus>("eq_apo_sync", {
       profile,
+      sampleRateHz: sampleRateHz ?? null,
+      auditionFilterId: auditionFilterId ?? null,
       deviceSelector: deviceSelector ?? null,
     }),
   disconnectEqApo: () => invoke<EqualizerApoStatus>("eq_apo_disconnect"),

@@ -35,7 +35,10 @@
         "frequencyHz": { "type": "number", "exclusiveMinimum": 0 },
         "gainDb": { "type": "number" },
         "q": { "type": "number", "exclusiveMinimum": 0 },
-        "channel": { "enum": ["stereo", "left", "right"] }
+        "channel": { "enum": ["stereo", "left", "right"] },
+        "slopeDbPerOct": {
+          "anyOf": [{ "enum": [12, 24, 36, 48] }, { "type": "null" }]
+        }
       }
     },
     "dsp": {
@@ -49,7 +52,135 @@
         "manualHeadroomDb": { "type": "number", "minimum": 0 },
         "safetyMarginDb": { "type": "number", "minimum": 0 },
         "clippingPolicy": { "enum": ["auto", "smooth", "curve", "allowClipping"] },
-        "limiterEnabled": { "type": "boolean" }
+        "limiterEnabled": { "type": "boolean" },
+        "bankLayout": {
+          "anyOf": [{ "enum": [10, 15, 30] }, { "type": "null" }]
+        },
+        "chain": { "$ref": "#/$defs/dspChain" }
+      }
+    },
+    "dspChain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "moduleOrder": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "preamp",
+              "graphicEq",
+              "parametricEq",
+              "bassEnhancer",
+              "crossfeed",
+              "stereoWidth",
+              "loudnessCompensation",
+              "compressor",
+              "convolution",
+              "channelRouting",
+              "limiter"
+            ]
+          }
+        },
+        "graphicEq": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "bandsDb": {
+              "type": "array",
+              "minItems": 10,
+              "maxItems": 10,
+              "items": { "type": "number" }
+            },
+            "subBassDb": { "type": "number" },
+            "punchDb": { "type": "number" },
+            "warmthDb": { "type": "number" },
+            "vocalFocusDb": { "type": "number" },
+            "trebleEnergyDb": { "type": "number" },
+            "airDb": { "type": "number" }
+          }
+        },
+        "bassEnhancer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "frequencyHz": { "type": "number", "exclusiveMinimum": 0 },
+            "gainDb": { "type": "number" },
+            "harmonicsMix": { "type": "number" },
+            "tightness": { "type": "number" }
+          }
+        },
+        "crossfeed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "cutoffHz": { "type": "number", "exclusiveMinimum": 0 },
+            "feedDb": { "type": "number" },
+            "preset": { "type": "string" }
+          }
+        },
+        "stereoWidth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "width": { "type": "number" }
+          }
+        },
+        "loudnessCompensation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "referenceSplDb": { "type": "number" },
+            "listeningSplDb": { "type": "number" },
+            "strength": { "type": "number" }
+          }
+        },
+        "compressor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "thresholdDb": { "type": "number" },
+            "ratio": { "type": "number", "minimum": 1 },
+            "attackMs": { "type": "number", "exclusiveMinimum": 0 },
+            "releaseMs": { "type": "number", "exclusiveMinimum": 0 },
+            "kneeDb": { "type": "number", "minimum": 0 },
+            "makeupGainDb": { "type": "number" }
+          }
+        },
+        "convolution": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "irName": { "type": ["string", "null"] },
+            "irPath": { "type": ["string", "null"] },
+            "dryWet": { "type": "number" },
+            "gainDb": { "type": "number" },
+            "impulseLeft": {
+              "anyOf": [{ "type": "array", "items": { "type": "number" } }, { "type": "null" }]
+            },
+            "impulseRight": {
+              "anyOf": [{ "type": "array", "items": { "type": "number" } }, { "type": "null" }]
+            }
+          }
+        },
+        "channelRouting": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "balance": { "type": "number" },
+            "leftDelayMs": { "type": "number", "minimum": 0 },
+            "rightDelayMs": { "type": "number", "minimum": 0 },
+            "mono": { "type": "boolean" },
+            "swapLr": { "type": "boolean" }
+          }
+        }
       }
     },
     "target": {

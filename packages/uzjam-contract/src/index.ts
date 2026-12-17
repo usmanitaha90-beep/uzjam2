@@ -24,6 +24,43 @@ export interface EqFilter {
   gainDb: number;
   q: number;
   channel: ChannelMode;
+  slopeDbPerOct?: number | null;
+}
+
+export type DspModuleId =
+  | "preamp"
+  | "graphicEq"
+  | "parametricEq"
+  | "bassEnhancer"
+  | "crossfeed"
+  | "stereoWidth"
+  | "loudnessCompensation"
+  | "compressor"
+  | "convolution"
+  | "channelRouting"
+  | "limiter";
+
+export interface GraphicEqConfig {
+  enabled: boolean;
+  bandsDb: number[];
+  subBassDb: number;
+  punchDb: number;
+  warmthDb: number;
+  vocalFocusDb: number;
+  trebleEnergyDb: number;
+  airDb: number;
+}
+
+export interface DspChainConfig {
+  moduleOrder?: DspModuleId[];
+  graphicEq?: Partial<GraphicEqConfig>;
+  bassEnhancer?: { enabled: boolean; frequencyHz: number; gainDb: number; harmonicsMix: number; tightness: number };
+  crossfeed?: { enabled: boolean; cutoffHz: number; feedDb: number; preset: string };
+  stereoWidth?: { enabled: boolean; width: number };
+  loudnessCompensation?: { enabled: boolean; referenceSplDb: number; listeningSplDb: number; strength: number };
+  compressor?: { enabled: boolean; thresholdDb: number; ratio: number; attackMs: number; releaseMs: number; kneeDb: number; makeupGainDb: number };
+  convolution?: { enabled: boolean; irName?: string | null; irPath?: string | null; dryWet: number; gainDb: number; impulseLeft?: number[] | null; impulseRight?: number[] | null };
+  channelRouting?: { enabled: boolean; balance: number; leftDelayMs: number; rightDelayMs: number; mono: boolean; swapLr: boolean };
 }
 
 export interface DspSettings {
@@ -36,6 +73,10 @@ export interface DspSettings {
   safetyMarginDb: number;
   clippingPolicy: ClippingPolicy;
   limiterEnabled: boolean;
+  /** Selected Advanced bank layout (10, 15, or 30), preserved across save/load. */
+  bankLayout?: number | null;
+  /** Optional modular DSP signal chain (defaults to neutral/disabled for legacy v1 profiles). */
+  chain?: DspChainConfig;
 }
 
 export interface TargetRef {
