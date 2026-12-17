@@ -1,3 +1,21 @@
+pub mod autoeq;
+pub mod dsp_chain;
+pub mod headphones;
+pub mod presets;
+
+pub use autoeq::{export_equalizer_apo, filter_cascade_stages, parse_equalizer_apo};
+pub use dsp_chain::{
+    BassEnhancerConfig, ChannelRoutingConfig, CompressorConfig, ConvolutionConfig, CrossfeedConfig,
+    DspChainConfig, DspModuleId, GraphicEqConfig, LoudnessCompConfig, StereoWidthConfig,
+    GRAPHIC_EQ_FREQUENCIES_HZ,
+};
+pub use headphones::{
+    builtin_target_curves, default_headphone_collection, interpolate_curve_db,
+    parse_frequency_response_text, smooth_curve, CurvePoint, HeadphoneModel, MeasurementDataset,
+    SmoothingMode, TargetCurve,
+};
+pub use presets::{builtin_presets, PresetEntry};
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -44,6 +62,9 @@ pub struct EqFilter {
     pub gain_db: f64,
     pub q: f64,
     pub channel: ChannelMode,
+    /// Optional filter slope in dB/oct (12, 24, 36, 48) for low-pass and high-pass filters.
+    #[serde(default)]
+    pub slope_db_per_oct: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +97,9 @@ pub struct DspSettings {
     pub safety_margin_db: f64,
     pub clipping_policy: ClippingPolicy,
     pub limiter_enabled: bool,
+    /// Modular DSP signal chain configuration (advanced modules disabled by default).
+    #[serde(default)]
+    pub chain: DspChainConfig,
 }
 
 impl Default for DspSettings {
@@ -88,6 +112,7 @@ impl Default for DspSettings {
             safety_margin_db: 0.3,
             clipping_policy: ClippingPolicy::Auto,
             limiter_enabled: false,
+            chain: DspChainConfig::default(),
         }
     }
 }
@@ -257,6 +282,7 @@ mod tests {
                 gain_db: 30.0,
                 q: 25.0,
                 channel: ChannelMode::Stereo,
+                slope_db_per_oct: None,
             }],
             dsp: DspSettings::default(),
             target: None,

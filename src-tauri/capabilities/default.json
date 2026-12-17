@@ -1,7 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core permissions for the UZjam desktop window.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "Core permissions for UZjam main workstation and XENEON EDGE companion windows.",
+  "windows": ["main", "edge"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-fullscreen"
+  ]
 }

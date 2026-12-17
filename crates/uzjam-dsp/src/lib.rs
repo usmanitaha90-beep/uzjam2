@@ -1,10 +1,24 @@
+pub mod chain;
+pub mod metering;
+pub mod signal_gen;
+
+pub use chain::{parse_wav_impulse_response, DspChainProcessor, DspChainTelemetry, SharedChainMeter};
+pub use metering::{
+    RealtimeAnalyzer, VisualizerSnapshot, ANALYZER_FFT_SIZE, ANALYZER_SPECTRUM_BINS,
+    ANALYZER_WAVEFORM_FRAMES,
+};
+pub use signal_gen::{TestSignalConfig, TestSignalGenerator, TestSignalKind};
+
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::f64::consts::PI;
-use uzjam_core::{ChannelMode, ClippingPolicy, EqFilter, FilterKind, HeadroomMode, UzjamProfile};
+use uzjam_core::{
+    filter_cascade_stages, ChannelMode, ClippingPolicy, EqFilter, FilterKind, HeadroomMode,
+    UzjamProfile, GRAPHIC_EQ_FREQUENCIES_HZ,
+};
 
 const MIN_MAGNITUDE: f64 = 1.0e-12;
-const HEADROOM_SCAN_POINTS: usize = 1024;
+pub(crate) const HEADROOM_SCAN_POINTS: usize = 1024;
 const SMOOTHING_SEARCH_STEPS: usize = 24;
 const LIMITER_LOOKAHEAD_MS: f64 = 5.0;
 const LIMITER_RELEASE_MS: f64 = 80.0;
@@ -94,13 +108,13 @@ pub struct EngineAnalysis {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct BiquadState {
+pub(crate) struct BiquadState {
     z1: f64,
     z2: f64,
 }
 
 impl BiquadState {
-    fn process(&mut self, x: f64, c: BiquadCoefficients) -> f64 {
+    pub(crate) fn process(&mut self, x: f64, c: BiquadCoefficients) -> f64 {
         // Transposed Direct Form II: numerically well behaved and compact.
         let y = c.b0 * x + self.z1;
         self.z1 = c.b1 * x - c.a1 * y + self.z2;
@@ -110,15 +124,15 @@ impl BiquadState {
 }
 
 #[derive(Debug, Clone)]
-struct RuntimeFilter {
-    coefficients: BiquadCoefficients,
-    channel: ChannelMode,
-    left: BiquadState,
-    right: BiquadState,
+pub(crate) struct RuntimeFilter {
+    pub(crate) coefficients: BiquadCoefficients,
+    pub(crate) channel: ChannelMode,
+    pub(crate) left: BiquadState,
+    pub(crate) right: BiquadState,
 }
 
 #[derive(Debug, Clone)]
-struct StereoLimiter {
+pub(crate) struct StereoLimiter {
     enabled: bool,
     ceiling_linear: f64,
     delay: Vec<[f32; 2]>,
@@ -132,7 +146,7 @@ struct StereoLimiter {
 }
 
 impl StereoLimiter {
-    fn new(enabled: bool, safety_margin_db: f64, sample_rate_hz: f64) -> Self {
+    pub(crate) fn new(enabled: bool, safety_margin_db: f64, sample_rate_hz: f64) -> Self {
         let lookahead_frames = if enabled {
             (sample_rate_hz * LIMITER_LOOKAHEAD_MS / 1_000.0).round() as usize
         } else {
@@ -155,7 +169,7 @@ impl StereoLimiter {
         }
     }
 
-    fn latency_frames(&self) -> usize {
+    pub(crate) fn latency_frames(&self) -> usize {
         if self.enabled {
             self.delay.len()
         } else {
@@ -163,7 +177,15 @@ impl StereoLimiter {
         }
     }
 
-    fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
+    pub(crate) fn last_gain_reduction_db(&self) -> f64 {
+        if !self.enabled || self.gain >= 0.9999 {
+            0.0
+        } else {
+            20.0 * self.gain.max(1e-6).log10()
+        }
+    }
+
+    pub(crate) fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         if !self.enabled {
             return (left, right);
         }
@@ -266,12 +288,16 @@ impl StereoEqProcessor {
 
         if profile.dsp.enabled {
             for filter in effective_filters.iter().filter(|filter| filter.enabled) {
-                filters.push(RuntimeFilter {
-                    coefficients: coefficients(filter, sample_rate_hz)?,
-                    channel: filter.channel,
-                    left: BiquadState::default(),
-                    right: BiquadState::default(),
-                });
+                let stages = filter_cascade_stages(filter);
+                let coeffs = coefficients(filter, sample_rate_hz)?;
+                for _ in 0..stages {
+                    filters.push(RuntimeFilter {
+                        coefficients: coeffs,
+                        channel: filter.channel,
+                        left: BiquadState::default(),
+                        right: BiquadState::default(),
+                    });
+                }
             }
         }
 
@@ -480,7 +506,8 @@ pub fn filter_magnitude_db(
     let denominator = (denominator_re * denominator_re + denominator_im * denominator_im)
         .sqrt()
         .max(MIN_MAGNITUDE);
-    Ok(20.0 * (numerator.max(MIN_MAGNITUDE) / denominator).log10())
+    let stage_db = 20.0 * (numerator.max(MIN_MAGNITUDE) / denominator).log10();
+    Ok(stage_db * filter_cascade_stages(filter) as f64)
 }
 
 /// Requested EQ-only response for a physical channel or the stereo visualization.
@@ -717,18 +744,70 @@ fn prepare_response(
     if !profile.dsp.enabled {
         return Ok(Vec::new());
     }
-    profile
-        .filters
-        .iter()
-        .filter(|filter| filter.enabled)
-        .map(|filter| {
-            let mut effective = filter.clone();
-            if effective.gain_db > 0.0 {
-                effective.gain_db *= factor;
+    let mut prepared = Vec::new();
+    // Include active 10-band Graphic EQ + Basic macros in headroom & response analysis
+    if profile.dsp.chain.graphic_eq.enabled {
+        let geq = &profile.dsp.chain.graphic_eq;
+        for (idx, &raw_gain) in geq.bands_db.iter().enumerate() {
+            if raw_gain.abs() > 0.01 {
+                let gain_db = if raw_gain > 0.0 {
+                    raw_gain * factor
+                } else {
+                    raw_gain
+                };
+                let f = EqFilter {
+                    id: format!("geq-{idx}"),
+                    enabled: true,
+                    kind: FilterKind::Peak,
+                    frequency_hz: GRAPHIC_EQ_FREQUENCIES_HZ[idx],
+                    gain_db,
+                    q: 1.414,
+                    channel: ChannelMode::Stereo,
+                    slope_db_per_oct: None,
+                };
+                prepared.push((coefficients(&f, sample_rate_hz)?, ChannelMode::Stereo));
             }
-            Ok((coefficients(&effective, sample_rate_hz)?, filter.channel))
-        })
-        .collect()
+        }
+        let macros = [
+            (FilterKind::LowShelf, 55.0, geq.sub_bass_db, 0.707),
+            (FilterKind::Peak, 110.0, geq.bass_db, 1.1),
+            (FilterKind::Peak, 1000.0, geq.midrange_db, 0.9),
+            (FilterKind::HighShelf, 8500.0, geq.treble_db, 0.707),
+            (FilterKind::Peak, 2800.0, geq.vocal_clarity_db, 1.25),
+        ];
+        for (i, (kind, freq, raw_gain, q)) in macros.into_iter().enumerate() {
+            if raw_gain.abs() > 0.01 {
+                let gain_db = if raw_gain > 0.0 {
+                    raw_gain * factor
+                } else {
+                    raw_gain
+                };
+                let f = EqFilter {
+                    id: format!("macro-{i}"),
+                    enabled: true,
+                    kind,
+                    frequency_hz: freq,
+                    gain_db,
+                    q,
+                    channel: ChannelMode::Stereo,
+                    slope_db_per_oct: None,
+                };
+                prepared.push((coefficients(&f, sample_rate_hz)?, ChannelMode::Stereo));
+            }
+        }
+    }
+
+    for filter in profile.filters.iter().filter(|filter| filter.enabled) {
+        let mut effective = filter.clone();
+        if effective.gain_db > 0.0 {
+            effective.gain_db *= factor;
+        }
+        let coeffs = coefficients(&effective, sample_rate_hz)?;
+        for _ in 0..filter_cascade_stages(filter) {
+            prepared.push((coeffs, filter.channel));
+        }
+    }
+    Ok(prepared)
 }
 
 fn prepared_response(
@@ -877,7 +956,7 @@ fn derive_smoothing_factor(
     Ok(fitting)
 }
 
-fn runtime_effective_filters(profile: &UzjamProfile, smoothing_factor: f64) -> Vec<EqFilter> {
+pub(crate) fn runtime_effective_filters(profile: &UzjamProfile, smoothing_factor: f64) -> Vec<EqFilter> {
     profile
         .filters
         .iter()
@@ -1032,7 +1111,7 @@ fn normalize(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> BiquadCoef
     }
 }
 
-fn db_to_linear(db: f64) -> f64 {
+pub(crate) fn db_to_linear(db: f64) -> f64 {
     10.0_f64.powf(db / 20.0)
 }
 
@@ -1050,6 +1129,7 @@ mod tests {
             gain_db,
             q,
             channel: ChannelMode::Stereo,
+            slope_db_per_oct: None,
         }
     }
 
@@ -1067,6 +1147,7 @@ mod tests {
                 safety_margin_db: 0.3,
                 clipping_policy: ClippingPolicy::Auto,
                 limiter_enabled: false,
+                chain: uzjam_core::DspChainConfig::default(),
             },
             target: None,
             device_binding: None,

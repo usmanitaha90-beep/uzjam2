@@ -6,10 +6,14 @@ use uzjam_audio::{
     StreamTelemetry,
 };
 use uzjam_core::{UzjamProfile, ValidationSeverity};
-use uzjam_dsp::StereoEqProcessor;
+use uzjam_dsp::{
+    DspChainProcessor, DspChainTelemetry, SharedChainMeter, TestSignalConfig, VisualizerSnapshot,
+};
 
 #[cfg(windows)]
-use uzjam_audio::{ExternalPcmInput, WasapiBackend};
+use uzjam_audio::{
+    ExternalPcmInput, WasapiBackend, WasapiLoopbackMonitor, WasapiSignalGeneratorStream,
+};
 
 const DEFAULT_SAMPLE_RATE_HZ: u32 = 48_000;
 const DEFAULT_BUFFER_FRAMES: u32 = 256;
@@ -115,16 +119,16 @@ impl NativeAudioStatus {
 }
 
 enum ProcessorPhase {
-    Stable(StereoEqProcessor),
+    Stable(Box<DspChainProcessor>),
     Crossfading {
-        from: StereoEqProcessor,
-        to: StereoEqProcessor,
+        from: Box<DspChainProcessor>,
+        to: Box<DspChainProcessor>,
         completed_frames: u32,
         total_frames: u32,
     },
     LatencyTransition {
-        from: StereoEqProcessor,
-        to: StereoEqProcessor,
+        from: Box<DspChainProcessor>,
+        to: Box<DspChainProcessor>,
         completed_frames: u32,
         total_frames: u32,
     },
@@ -132,24 +136,24 @@ enum ProcessorPhase {
 
 struct LiveEqProcessor {
     phase: Option<ProcessorPhase>,
-    pending: Arc<Mutex<Option<StereoEqProcessor>>>,
+    pending: Arc<Mutex<Option<Box<DspChainProcessor>>>>,
     crossfade_frames: u32,
 }
 
 impl LiveEqProcessor {
     fn new(
-        initial: StereoEqProcessor,
-        pending: Arc<Mutex<Option<StereoEqProcessor>>>,
+        initial: DspChainProcessor,
+        pending: Arc<Mutex<Option<Box<DspChainProcessor>>>>,
         sample_rate_hz: u32,
     ) -> Self {
         Self {
-            phase: Some(ProcessorPhase::Stable(initial)),
+            phase: Some(ProcessorPhase::Stable(Box::new(initial))),
             pending,
             crossfade_frames: (sample_rate_hz.saturating_mul(PROFILE_CROSSFADE_MS) / 1_000).max(1),
         }
     }
 
-    fn take_pending(&self) -> Option<StereoEqProcessor> {
+    fn take_pending(&self) -> Option<Box<DspChainProcessor>> {
         match self.pending.try_lock() {
             Ok(mut slot) => slot.take(),
             Err(TryLockError::Poisoned(error)) => error.into_inner().take(),
@@ -157,7 +161,7 @@ impl LiveEqProcessor {
         }
     }
 
-    fn install(&mut self, next: StereoEqProcessor) {
+    fn install(&mut self, next: Box<DspChainProcessor>) {
         let current = self
             .phase
             .take()
@@ -293,7 +297,14 @@ pub struct AudioHost {
     stream: Option<Box<dyn AudioStream>>,
     #[cfg(windows)]
     external_input: Option<ExternalPcmInput>,
-    pending_processor: Option<Arc<Mutex<Option<StereoEqProcessor>>>>,
+    #[cfg(windows)]
+    loopback_monitor: Option<WasapiLoopbackMonitor>,
+    #[cfg(windows)]
+    signal_generator: Option<WasapiSignalGeneratorStream>,
+    #[cfg(windows)]
+    generator_pending: Option<Arc<Mutex<Option<Box<DspChainProcessor>>>>>,
+    chain_meter: Arc<SharedChainMeter>,
+    pending_processor: Option<Arc<Mutex<Option<Box<DspChainProcessor>>>>>,
     active_sample_rate_hz: u32,
     active_dsp_latency_frames: u32,
     last_request: Option<NativeStartRequest>,
@@ -315,12 +326,143 @@ impl AudioHost {
             stream: None,
             #[cfg(windows)]
             external_input: None,
+            #[cfg(windows)]
+            loopback_monitor: None,
+            #[cfg(windows)]
+            signal_generator: None,
+            #[cfg(windows)]
+            generator_pending: None,
+            chain_meter: Arc::new(SharedChainMeter::new()),
             pending_processor: None,
             active_sample_rate_hz: 0,
             active_dsp_latency_frames: 0,
             last_request: None,
             last_external_request: None,
             last_error: None,
+        }
+    }
+
+    pub fn ensure_monitor_running(&mut self, device_id: Option<String>) {
+        #[cfg(windows)]
+        {
+            if let Some(existing) = &self.loopback_monitor {
+                if device_id.is_none() {
+                    return;
+                }
+                let (cur_id, _) = existing.active_device();
+                if cur_id == device_id {
+                    return;
+                }
+            }
+            if let Some(mut old) = self.loopback_monitor.take() {
+                old.stop();
+            }
+            self.loopback_monitor = Some(WasapiLoopbackMonitor::start(device_id));
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = device_id;
+        }
+    }
+
+    pub fn visualizer_snapshot(&mut self) -> VisualizerSnapshot {
+        #[cfg(windows)]
+        {
+            if let Some(gen) = &self.signal_generator {
+                return gen.snapshot();
+            }
+            if self.loopback_monitor.is_none() {
+                self.loopback_monitor = Some(WasapiLoopbackMonitor::start(None));
+            }
+            if let Some(mon) = &self.loopback_monitor {
+                return mon.snapshot();
+            }
+        }
+        VisualizerSnapshot::default()
+    }
+
+    pub fn reset_loudness(&self) {
+        #[cfg(windows)]
+        if let Some(mon) = &self.loopback_monitor {
+            mon.reset_loudness();
+        }
+    }
+
+    pub fn chain_telemetry(&self) -> DspChainTelemetry {
+        self.chain_meter.snapshot()
+    }
+
+    pub fn start_signal_generator(
+        &mut self,
+        output_device_id: Option<String>,
+        signal_config: TestSignalConfig,
+        profile: &UzjamProfile,
+    ) -> Result<u32, String> {
+        #[cfg(not(windows))]
+        {
+            let _ = (output_device_id, signal_config, profile);
+            Err("Hardware signal generator is available on Windows.".into())
+        }
+        #[cfg(windows)]
+        {
+            self.stop_signal_generator();
+            validate_profile(profile)?;
+            // Probe target output sample rate (fallback 48k)
+            let outputs = self.backend.output_devices().map_err(audio_error)?;
+            let sr = output_device_id
+                .as_deref()
+                .and_then(|id| outputs.iter().find(|d| d.id == id))
+                .or_else(|| outputs.iter().find(|d| d.is_default))
+                .and_then(|d| d.supported_sample_rates.first().copied())
+                .filter(|r| (8_000..=384_000).contains(r))
+                .unwrap_or(DEFAULT_SAMPLE_RATE_HZ);
+            let initial = DspChainProcessor::from_profile_with_meter(
+                profile,
+                f64::from(sr),
+                Some(Arc::clone(&self.chain_meter)),
+            )
+            .map_err(|e| format!("Could not initialize DSP chain for signal generator: {e:?}"))?;
+            let pending = Arc::new(Mutex::new(None));
+            let proc = LiveEqProcessor::new(initial, Arc::clone(&pending), sr);
+            let stream =
+                WasapiSignalGeneratorStream::start(output_device_id, signal_config, Box::new(proc))
+                    .map_err(audio_error)?;
+            let actual_sr = stream.sample_rate_hz();
+            self.generator_pending = Some(pending);
+            self.signal_generator = Some(stream);
+            Ok(actual_sr)
+        }
+    }
+
+    pub fn update_signal_generator(&self, signal_config: TestSignalConfig) -> bool {
+        #[cfg(windows)]
+        if let Some(gen) = &self.signal_generator {
+            gen.update_signal(signal_config);
+            return true;
+        }
+        #[cfg(not(windows))]
+        let _ = signal_config;
+        false
+    }
+
+    pub fn stop_signal_generator(&mut self) {
+        #[cfg(windows)]
+        {
+            if let Some(mut gen) = self.signal_generator.take() {
+                gen.stop();
+            }
+            self.generator_pending = None;
+        }
+    }
+
+    pub fn signal_generator_running(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.signal_generator.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
         }
     }
 
@@ -410,10 +552,14 @@ impl AudioHost {
                 source_kind: source.kind,
                 output_device_id: output.id,
             };
-            let initial = StereoEqProcessor::from_profile(&request.profile, sample_rate_hz as f64)
-                .map_err(|error| {
-                    format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
-                })?;
+            let initial = DspChainProcessor::from_profile_with_meter(
+                &request.profile,
+                sample_rate_hz as f64,
+                Some(Arc::clone(&self.chain_meter)),
+            )
+            .map_err(|error| {
+                format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
+            })?;
             let dsp_latency_frames = initial.latency_frames() as u32;
             let pending = Arc::new(Mutex::new(None));
             let processor = LiveEqProcessor::new(initial, Arc::clone(&pending), sample_rate_hz);
@@ -476,10 +622,14 @@ impl AudioHost {
                 exclusive: false,
                 preferred_buffer_frames: Some(preferred_buffer_frames),
             };
-            let initial = StereoEqProcessor::from_profile(&request.profile, sample_rate_hz as f64)
-                .map_err(|error| {
-                    format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
-                })?;
+            let initial = DspChainProcessor::from_profile_with_meter(
+                &request.profile,
+                sample_rate_hz as f64,
+                Some(Arc::clone(&self.chain_meter)),
+            )
+            .map_err(|error| {
+                format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
+            })?;
             let dsp_latency_frames = initial.latency_frames() as u32;
             let pending = Arc::new(Mutex::new(None));
             let processor = LiveEqProcessor::new(initial, Arc::clone(&pending), sample_rate_hz);
@@ -537,14 +687,33 @@ impl AudioHost {
 
     pub fn update_profile(&mut self, profile: UzjamProfile) -> Result<NativeAudioStatus, String> {
         validate_profile(&profile)?;
+        #[cfg(windows)]
+        if let (Some(gen), Some(pending)) = (&self.signal_generator, &self.generator_pending) {
+            let sr = gen.sample_rate_hz();
+            if let Ok(next_gen) = DspChainProcessor::from_profile_with_meter(
+                &profile,
+                f64::from(sr),
+                Some(Arc::clone(&self.chain_meter)),
+            ) {
+                let mut slot = pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *slot = Some(Box::new(next_gen));
+            }
+        }
+
         let sample_rate_hz = self.active_sample_rate_hz;
         if sample_rate_hz == 0 || self.stream.is_none() {
-            return Err("Start the Windows audio engine before updating its profile.".into());
+            return Ok(self.status());
         }
-        let next =
-            StereoEqProcessor::from_profile(&profile, sample_rate_hz as f64).map_err(|error| {
-                format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
-            })?;
+        let next = DspChainProcessor::from_profile_with_meter(
+            &profile,
+            sample_rate_hz as f64,
+            Some(Arc::clone(&self.chain_meter)),
+        )
+        .map_err(|error| {
+            format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
+        })?;
         self.active_dsp_latency_frames = next.latency_frames() as u32;
         let pending = self
             .pending_processor
@@ -553,7 +722,7 @@ impl AudioHost {
         let mut slot = pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(next);
+        *slot = Some(Box::new(next));
         drop(slot);
         if let Some(request) = self.last_request.as_mut() {
             request.profile = profile.clone();
@@ -567,6 +736,11 @@ impl AudioHost {
     pub fn stop(&mut self) -> Result<(), String> {
         self.last_request = None;
         self.last_external_request = None;
+        self.stop_signal_generator();
+        #[cfg(windows)]
+        if let Some(mut mon) = self.loopback_monitor.take() {
+            mon.stop();
+        }
         self.stop_stream()
     }
 

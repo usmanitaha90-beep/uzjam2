@@ -459,6 +459,7 @@ fn profile_from_config(config: &UzjamApoProfileConfig) -> Result<UzjamProfile, i
             gain_db: filter.gain_db,
             q: filter.q,
             channel,
+            slope_db_per_oct: None,
         });
     }
 
@@ -475,6 +476,7 @@ fn profile_from_config(config: &UzjamApoProfileConfig) -> Result<UzjamProfile, i
             safety_margin_db: config.safety_margin_db,
             clipping_policy,
             limiter_enabled: config.limiter_enabled != 0,
+            chain: uzjam_core::DspChainConfig::default(),
         },
         target: None,
         device_binding: None,
@@ -874,6 +876,7 @@ mod tests {
             gain_db: 1.25,
             q: 0.7,
             channel: ChannelMode::Right,
+            slope_db_per_oct: None,
         });
         let encoded = config_from_profile(&profile).unwrap();
         let decoded = profile_from_config(&encoded).unwrap();

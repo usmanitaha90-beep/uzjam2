@@ -13,8 +13,16 @@ mod monitor;
 mod resampler;
 
 #[cfg(windows)]
+pub mod generator_output;
+#[cfg(windows)]
+pub mod loopback_monitor;
+#[cfg(windows)]
 pub mod windows;
 
+#[cfg(windows)]
+pub use generator_output::WasapiSignalGeneratorStream;
+#[cfg(windows)]
+pub use loopback_monitor::WasapiLoopbackMonitor;
 #[cfg(windows)]
 pub use windows::{ExternalPcmInput, WasapiBackend};
 

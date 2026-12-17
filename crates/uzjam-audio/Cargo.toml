@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 uzjam-core = { path = "../uzjam-core" }
+uzjam-dsp = { path = "../uzjam-dsp" }
 
 [target.'cfg(windows)'.dependencies]
 bytemuck = "1.24"
