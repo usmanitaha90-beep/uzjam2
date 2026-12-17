@@ -7,6 +7,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+#[cfg(any(windows, test))]
+mod monitor;
+#[cfg(any(windows, test))]
+mod resampler;
+
 #[cfg(windows)]
 pub mod windows;
 
@@ -185,6 +190,11 @@ pub struct StreamTelemetry {
     pub clipped_samples: u64,
     pub input_peak_dbfs: f32,
     pub output_peak_dbfs: f32,
+    /// Live stereo output monitor; spectral work happens only when telemetry is read.
+    pub output_rms_dbfs: [f32; 2],
+    pub output_channel_peak_dbfs: [f32; 2],
+    pub spectrum_dbfs: Vec<f32>,
+    pub monitor_available: bool,
 }
 
 impl Default for StreamTelemetry {
@@ -206,6 +216,10 @@ impl Default for StreamTelemetry {
             clipped_samples: 0,
             input_peak_dbfs: -120.0,
             output_peak_dbfs: -120.0,
+            output_rms_dbfs: [-120.0; 2],
+            output_channel_peak_dbfs: [-120.0; 2],
+            spectrum_dbfs: vec![-120.0; 96],
+            monitor_available: false,
         }
     }
 }

@@ -69,6 +69,10 @@ pub struct NativeAudioStatus {
     pub clipped_samples: u64,
     pub input_peak_dbfs: f32,
     pub output_peak_dbfs: f32,
+    pub output_rms_dbfs: [f32; 2],
+    pub output_channel_peak_dbfs: [f32; 2],
+    pub spectrum_dbfs: Vec<f32>,
+    pub monitor_available: bool,
     pub last_error: Option<String>,
 }
 
@@ -101,6 +105,10 @@ impl NativeAudioStatus {
             clipped_samples: 0,
             input_peak_dbfs: -120.0,
             output_peak_dbfs: -120.0,
+            output_rms_dbfs: [-120.0; 2],
+            output_channel_peak_dbfs: [-120.0; 2],
+            spectrum_dbfs: vec![-120.0; 96],
+            monitor_available: false,
             last_error,
         }
     }
@@ -289,6 +297,7 @@ pub struct AudioHost {
     active_sample_rate_hz: u32,
     active_dsp_latency_frames: u32,
     last_request: Option<NativeStartRequest>,
+    last_external_request: Option<ExtensionAudioStartRequest>,
     last_error: Option<String>,
 }
 
@@ -310,6 +319,7 @@ impl AudioHost {
             active_sample_rate_hz: 0,
             active_dsp_latency_frames: 0,
             last_request: None,
+            last_external_request: None,
             last_error: None,
         }
     }
@@ -421,6 +431,7 @@ impl AudioHost {
             self.external_input = None;
             self.stream = Some(stream);
             self.last_request = Some(request);
+            self.last_external_request = None;
             self.last_error = None;
             Ok(self.status())
         }
@@ -486,6 +497,7 @@ impl AudioHost {
             self.external_input = Some(input);
             self.stream = Some(stream);
             self.last_request = None;
+            self.last_external_request = Some(request);
             self.last_error = None;
             Ok(self.status())
         }
@@ -514,6 +526,9 @@ impl AudioHost {
     }
 
     pub fn recover(&mut self) -> Result<NativeAudioStatus, String> {
+        if let Some(request) = self.last_external_request.clone() {
+            return self.start_external(request);
+        }
         let request = self.last_request.clone().ok_or_else(|| {
             "There is no previously working Windows audio route to recover.".to_string()
         })?;
@@ -540,11 +555,18 @@ impl AudioHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot = Some(next);
         drop(slot);
+        if let Some(request) = self.last_request.as_mut() {
+            request.profile = profile.clone();
+        }
+        if let Some(request) = self.last_external_request.as_mut() {
+            request.profile = profile;
+        }
         Ok(self.status())
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
         self.last_request = None;
+        self.last_external_request = None;
         self.stop_stream()
     }
 
@@ -620,6 +642,9 @@ impl Drop for AudioHost {
 }
 
 fn validate_profile(profile: &UzjamProfile) -> Result<(), String> {
+    if profile.schema_version != uzjam_core::PROFILE_SCHEMA_VERSION {
+        return Err("The EQ profile uses an unsupported schema version.".into());
+    }
     let errors: Vec<String> = profile
         .validate()
         .into_iter()
@@ -690,10 +715,89 @@ fn status_from_stream(
         clipped_samples: telemetry.clipped_samples,
         input_peak_dbfs: telemetry.input_peak_dbfs,
         output_peak_dbfs: telemetry.output_peak_dbfs,
+        output_rms_dbfs: telemetry.output_rms_dbfs,
+        output_channel_peak_dbfs: telemetry.output_channel_peak_dbfs,
+        spectrum_dbfs: telemetry.spectrum_dbfs,
+        monitor_available: telemetry.monitor_available,
         last_error,
     }
 }
 
 fn audio_error(error: AudioError) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailedStream {
+        route: AudioRoute,
+    }
+    impl AudioStream for FailedStream {
+        fn route(&self) -> &AudioRoute {
+            &self.route
+        }
+        fn config(&self) -> StreamConfig {
+            StreamConfig::default()
+        }
+        fn start(&mut self) -> Result<(), AudioError> {
+            Ok(())
+        }
+        fn stop(&mut self) -> Result<(), AudioError> {
+            Ok(())
+        }
+        fn state(&self) -> StreamState {
+            StreamState::Failed
+        }
+        fn telemetry(&self) -> StreamTelemetry {
+            StreamTelemetry::default()
+        }
+        fn take_error(&mut self) -> Option<AudioError> {
+            None
+        }
+    }
+
+    #[test]
+    fn live_profile_updates_are_retained_for_exact_route_recovery() {
+        let profile: UzjamProfile =
+            serde_json::from_str(include_str!("../../examples/he1000-reference.uzjam.json"))
+                .unwrap();
+        let mut host = AudioHost::new();
+        host.stream = Some(Box::new(FailedStream {
+            route: AudioRoute {
+                source_device_id: "exact-source".into(),
+                source_kind: AudioSourceKind::SystemLoopback,
+                output_device_id: "exact-output".into(),
+            },
+        }));
+        host.active_sample_rate_hz = 48_000;
+        host.pending_processor = Some(Arc::new(Mutex::new(None)));
+        host.last_request = Some(NativeStartRequest {
+            source_device_id: "exact-source".into(),
+            output_device_id: "exact-output".into(),
+            preferred_buffer_frames: Some(256),
+            profile: profile.clone(),
+        });
+        host.last_external_request = Some(ExtensionAudioStartRequest {
+            output_device_id: "exact-output".into(),
+            preferred_buffer_frames: Some(256),
+            profile: profile.clone(),
+        });
+        let mut updated = profile;
+        updated.dsp.preamp_db = -7.5;
+        host.update_profile(updated.clone()).unwrap();
+        assert_eq!(host.last_request.as_ref().unwrap().profile, updated);
+        assert_eq!(
+            host.last_external_request.as_ref().unwrap().profile,
+            updated
+        );
+        assert_eq!(
+            host.last_request.as_ref().unwrap().output_device_id,
+            "exact-output"
+        );
+        host.stop().unwrap();
+        assert!(host.last_request.is_none());
+        assert!(host.last_external_request.is_none());
+    }
 }

@@ -50,6 +50,7 @@ function touched(profile: UzjamProfile): UzjamProfile {
  */
 export class BrowserUzjamEngineClient implements UzjamEngineClient {
   #profile: UzjamProfile;
+  #analysisCache = new Map<string, EngineAnalysis>();
 
   constructor(initialProfile: UzjamProfile) {
     this.#profile = validateAndCloneProfile(initialProfile);
@@ -147,7 +148,36 @@ export class BrowserUzjamEngineClient implements UzjamEngineClient {
     if (typeof request !== "object" || request === null || Array.isArray(request)) {
       throw new TypeError("analysis request must be an object");
     }
-    return analyzeProfile(this.#profile, request);
+    if (!Number.isFinite(request.sampleRateHz) || request.sampleRateHz <= 40) {
+      throw new RangeError("sampleRateHz must be finite and greater than 40 Hz");
+    }
+    if (request.pointCount != null && (!Number.isInteger(request.pointCount) || request.pointCount < 2)) {
+      throw new RangeError("pointCount must be an integer greater than or equal to 2");
+    }
+    // Profile metadata (e.g. save timestamps) does not change the response.
+    // A render followed by graph rebuild should not solve Smooth twice.
+    const key = JSON.stringify([this.#profile.filters, this.#profile.dsp, request]);
+    let analysis = this.#analysisCache.get(key);
+    if (!analysis) {
+      analysis = analyzeProfile(this.#profile, request);
+      this.#analysisCache.set(key, analysis);
+      if (this.#analysisCache.size > 8) this.#analysisCache.delete(this.#analysisCache.keys().next().value!);
+    }
+    return {
+      ...analysis,
+      headroom: { ...analysis.headroom },
+      effectiveFilters: analysis.effectiveFilters.map((filter) => ({ ...filter })),
+      requestedResponse: {
+        left: analysis.requestedResponse.left.map((point) => ({ ...point })),
+        right: analysis.requestedResponse.right.map((point) => ({ ...point })),
+        stereo: analysis.requestedResponse.stereo.map((point) => ({ ...point })),
+      },
+      effectiveResponse: {
+        left: analysis.effectiveResponse.left.map((point) => ({ ...point })),
+        right: analysis.effectiveResponse.right.map((point) => ({ ...point })),
+        stereo: analysis.effectiveResponse.stereo.map((point) => ({ ...point })),
+      },
+    };
   }
 
   async analyze(request: EngineAnalysisRequest): Promise<EngineAnalysis> {

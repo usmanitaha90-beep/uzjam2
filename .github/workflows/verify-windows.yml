@@ -1,0 +1,67 @@
+name: UZjam manual Windows verification
+
+# Intentionally manual: implementation is reviewed before the testing phase.
+on:
+  workflow_dispatch:
+    inputs:
+      build_artifacts:
+        description: Also build unsigned development installer and extension artifacts
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uzjam-manual-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Rust and quality tools
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Validate web and portable contracts
+        if: ${{ !inputs.build_artifacts }}
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run validate:schema
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate Rust
+        if: ${{ !inputs.build_artifacts }}
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace --all-targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate and build development artifacts
+        if: ${{ inputs.build_artifacts }}
+        run: ./tools/build-windows-release.ps1 -DevelopmentBuild -SkipInstall
+      - name: Upload development artifacts
+        if: ${{ inputs.build_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: uzjam-windows-development-${{ github.sha }}
+          path: release/windows-development-*/
+          if-no-files-found: error
+          retention-days: 7

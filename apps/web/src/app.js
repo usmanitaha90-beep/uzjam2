@@ -1,5 +1,5 @@
 import { migrateCurrentV2State } from "@uzjam/contract";
-import { BrowserUzjamEngineClient, serializeUzjamPresetFile, uzjamPresetFilename } from "@uzjam/engine-client";
+import { BrowserUzjamEngineClient, serializeUzjamPresetFile, parseUzjamPresetFile, validateAndCloneProfile, effectiveFilterFrequencyHz, uzjamPresetFilename } from "@uzjam/engine-client";
 import {
   APP_STATE_SCHEMA_VERSION,
   clearPersistedState,
@@ -9,6 +9,8 @@ import {
   savePersistedState
 } from "./persistence.js";
 import { createSessionPersistence } from "./session-persistence.js";
+import { parseBlob } from "music-metadata";
+import { reconnectLocalFile, releaseQueueUrls } from "./local-library.js";
 
 (function () {
   "use strict";
@@ -191,17 +193,18 @@ import { createSessionPersistence } from "./session-persistence.js";
     graphMode: "response",
     graphChannel: "both",
     selectedBandId: "b1",
-    activeProfileId: "profile-edition-xs",
-    activeProfileName: "HIFIMAN Edition XS",
+    activeProfileId: "profile-neutral",
+    activeProfileName: "Studio neutral",
     uzjamProfile: null,
-    bands: clone(initialBands),
+    bands: createStandardBands(10),
     toneBands: createToneBands(),
     preampDb: 0,
-    bandBanks: { "10": clone(initialBands), "15": createStandardBands(15), "30": createStandardBands(30) },
-    profiles: clone(defaultProfiles),
-    library: clone(demoLibrary),
+    bandBanks: { "10": createStandardBands(10), "15": createStandardBands(15), "30": createStandardBands(30) },
+    profiles: clone(defaultProfiles.filter(function (profile) { return profile.id === "profile-neutral"; })),
+    library: [],
     queue: [],
     currentQueueIndex: -1,
+    playbackPosition: 0,
     shuffled: false,
     repeat: false,
     clipLatched: false,
@@ -269,20 +272,27 @@ import { createSessionPersistence } from "./session-persistence.js";
     result.monitorMode = result.monitorMode === "spectrum" ? "spectrum" : "vu";
     result.graphMode = "response";
     result.compareBypass = false;
-    result.preampDb = clamp(Number(result.preampDb) || 0, -24, 12);
+    result.preampDb = Number(result.preampDb) || 0;
+    result.mode = result.settings.defaultMode === "advanced" ? "advanced" : "basic";
     result.advancedBandCount = [10, 15, 30].indexOf(Number(result.advancedBandCount)) !== -1 ? Number(result.advancedBandCount) : 10;
     if (!result.bandBanks || typeof result.bandBanks !== "object") result.bandBanks = {};
     [10, 15, 30].forEach(function (count) {
       if (!Array.isArray(result.bandBanks[String(count)]) || !result.bandBanks[String(count)].length) result.bandBanks[String(count)] = createStandardBands(count);
     });
     result.bandBanks[String(result.advancedBandCount)] = clone(result.bands);
-    if (!Array.isArray(result.library) || !result.library.length) result.library = clone(demoLibrary);
+    if (!Array.isArray(result.library)) result.library = [];
+    result.library = result.library.filter(function (track) { return !track.demo; });
     if (!Array.isArray(result.profiles)) result.profiles = clone(defaultProfiles);
     if (!Array.isArray(result.queue)) result.queue = [];
     result.queue.forEach(function (track) { track.playable = false; delete track.url; });
+    if (!result.settings.resumePlayback) {
+      result.queue = [];
+      result.currentQueueIndex = -1;
+      result.playbackPosition = 0;
+    }
     if (result.view === "profiles") { result.view = "studio"; result.profileDockOpen = true; }
     var editable = result.mode === "basic" ? result.toneBands : result.bands;
-    if (!editable.some(function (band) { return band.id === result.selectedBandId; })) result.selectedBandId = editable[0].id;
+    if (!editable.some(function (band) { return band.id === result.selectedBandId; })) result.selectedBandId = editable[0] ? editable[0].id : null;
     return result;
   }
 
@@ -290,6 +300,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   var sessionPersistence = null;
   var persistenceSuppressed = false;
   var fileObjects = new Map();
+  var artworkUrls = new Map();
   var history = [];
   var future = [];
   var dragSnapshot = null;
@@ -300,10 +311,14 @@ import { createSessionPersistence } from "./session-persistence.js";
   var localAudioSourceNode = null;
   var audioSourceNode = null;
   var audioContext = null;
+  var limiterNode = null;
+  var audioReady = Promise.resolve();
+  var nativeCaptureOperation = Promise.resolve();
   var analyzerFrame = 0;
   var lastMeterUpdate = 0;
   var controlSnapshot = null;
   var soloBandId = null;
+  var pendingPlaybackPosition = Math.max(0, Number(state.playbackPosition) || 0);
   var meterState = { left: -100, right: -100, holdLeft: -100, holdRight: -100, holdUntilLeft: 0, holdUntilRight: 0 };
   var tabCapture = {
     status: "idle",
@@ -345,7 +360,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   };
 
   function legacyBandFromCanonical(filter) {
-    var kind = filter.kind === "lowShelf" ? "lowshelf" : filter.kind === "highShelf" ? "highshelf" : "peaking";
+    var kind = filter.kind === "peak" ? "peaking" : filter.kind.toLowerCase();
     return {
       id: filter.id,
       type: kind,
@@ -357,16 +372,19 @@ import { createSessionPersistence } from "./session-persistence.js";
     };
   }
 
-  function hydrateEditorFromProfile(profile) {
+  function hydrateEditorFromProfile(profile, layout) {
     if (!profile || profile.schemaVersion !== 1 || !Array.isArray(profile.filters)) return;
     var tone = profile.filters.filter(function (filter) { return !!TONE_META[filter.id]; }).map(legacyBandFromCanonical);
     var advanced = profile.filters.filter(function (filter) { return !TONE_META[filter.id]; }).map(legacyBandFromCanonical);
-    if (tone.length) state.toneBands = migrateToneBands(tone);
-    if (advanced.length) state.bands = advanced;
+    state.toneBands = createToneBands().map(function (band) { return tone.find(function (item) { return item.id === band.id; }) || band; });
+    state.bands = advanced;
+    var requestedCount = layout && Number(layout.advancedBandCount);
+    state.advancedBandCount = [10, 15, 30].indexOf(requestedCount) !== -1 ? requestedCount : advanced.length <= 10 ? 10 : advanced.length <= 15 ? 15 : 30;
+    state.bandBanks = layout && layout.bandBanks ? clone(layout.bandBanks) : { "10": createStandardBands(10), "15": createStandardBands(15), "30": createStandardBands(30) };
     state.eqEnabled = profile.dsp.enabled !== false;
     state.preampDb = Number(profile.dsp.preampDb) || 0;
     state.manualHeadroom = Math.max(0, Number(profile.dsp.manualHeadroomDb) || 0);
-    state.truePeakGuard = profile.dsp.limiterEnabled === true || Number(profile.dsp.safetyMarginDb) >= .99;
+    state.truePeakGuard = profile.dsp.limiterEnabled === true;
     if (profile.dsp.clippingPolicy === "allowClipping" || profile.dsp.headroomMode === "off") state.handling = "clip";
     else if (profile.dsp.clippingPolicy === "smooth") state.handling = "smooth";
     else if (profile.dsp.clippingPolicy === "curve" || profile.dsp.headroomMode === "manual") state.handling = "curve";
@@ -377,9 +395,9 @@ import { createSessionPersistence } from "./session-persistence.js";
     state.bandBanks[String(state.advancedBandCount)] = clone(state.bands);
   }
 
-  if (state.uzjamProfile) hydrateEditorFromProfile(state.uzjamProfile);
+  if (state.uzjamProfile) hydrateEditorFromProfile(state.uzjamProfile, state);
   var hydratedEditor = state.mode === "basic" ? state.toneBands : state.bands;
-  if (!hydratedEditor.some(function (band) { return band.id === state.selectedBandId; })) state.selectedBandId = hydratedEditor[0].id;
+  if (!hydratedEditor.some(function (band) { return band.id === state.selectedBandId; })) state.selectedBandId = hydratedEditor[0] ? hydratedEditor[0].id : null;
   var initialProfile = state.uzjamProfile || migrateCurrentV2State(state);
   var engineClient = new BrowserUzjamEngineClient(initialProfile);
   var engineAnalysis = null;
@@ -390,6 +408,8 @@ import { createSessionPersistence } from "./session-persistence.js";
     var profile = migrateCurrentV2State(state, now);
     profile.metadata.createdAtUtc = current && current.metadata ? current.metadata.createdAtUtc : now;
     profile.metadata.modifiedAtUtc = now;
+    if (current && current.metadata) profile.metadata.source = current.metadata.source;
+    if (current && current.dsp) profile.dsp.safetyMarginDb = current.dsp.safetyMarginDb;
     profile.target = current ? current.target : null;
     profile.deviceBinding = current ? current.deviceBinding : null;
     return profile;
@@ -429,8 +449,11 @@ import { createSessionPersistence } from "./session-persistence.js";
 
   function persistedState() {
     state.bandBanks[String(state.advancedBandCount)] = clone(state.bands);
-    state.uzjamProfile = engineClient.getProfileSync();
+    state.uzjamProfile = engineClient.replaceProfileSync(canonicalProfileFromEditor());
     var output = clone(state);
+    var audio = $("#audioElement");
+    output.playbackPosition = state.settings.resumePlayback && audio && isFinite(audio.currentTime) ? audio.currentTime : 0;
+    if (!state.settings.resumePlayback) { output.queue = []; output.currentQueueIndex = -1; }
     output.compareBypass = false;
     output.queue = output.queue.map(function (track) {
       delete track.url;
@@ -483,6 +506,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   function profileForNative(profile) {
     var copy = clone(profile);
     if (copy && copy.dsp && state.compareBypass) copy.dsp.enabled = false;
+    if (copy && soloBandId) copy.filters = copy.filters.map(function (filter) { filter.enabled = filter.enabled && filter.id === soloBandId; return filter; });
     return copy;
   }
 
@@ -587,6 +611,15 @@ import { createSessionPersistence } from "./session-persistence.js";
         ? findNativeDevice(state.settings.nativeOutputDeviceId, "output")
         : null;
     $("#railOutput").textContent = listeningDevice ? listeningDevice.name : directActive || nativeAudio.running ? "Windows audio" : "Built-in audio";
+    if (nativeAudio.running && status.monitorAvailable) {
+      var stamp = performance.now();
+      ["L", "R"].forEach(function (side, index) {
+        var rms = Number(status.outputRmsDbfs && status.outputRmsDbfs[index]);
+        var peak = Number(status.outputChannelPeakDbfs && status.outputChannelPeakDbfs[index]);
+        paintVu(side, { rmsDb: isFinite(rms) ? rms : -100, peakDb: isFinite(peak) ? peak : -100, peak: isFinite(peak) ? Math.pow(10, peak / 20) : 0 }, stamp);
+      });
+      if (state.settings.analyzer && state.monitorMode === "spectrum" && Array.isArray(status.spectrumDbfs)) drawNativeSpectrum(status.spectrumDbfs);
+    } else if (!nativeAudio.running && !isPlaybackActive()) stopAnalyzer(true);
     renderSignal();
   }
 
@@ -603,7 +636,8 @@ import { createSessionPersistence } from "./session-persistence.js";
     nativeAudio.direct.status = status;
     var installed = !!status.installed;
     var active = !!status.active;
-    var desired = !!state.settings.nativeDirectEnabled || active;
+    var configured = !!status.configured;
+    var desired = !!state.settings.nativeDirectEnabled || configured;
     var card = $("#nativeDirectCard");
     card.classList.toggle("is-active", active);
     card.classList.toggle("is-ready", installed && !active);
@@ -612,6 +646,8 @@ import { createSessionPersistence } from "./session-persistence.js";
       ? "Updating direct audio…"
       : active
         ? "Direct Windows EQ is on"
+        : configured
+          ? "Direct EQ configured · runtime unverified"
         : installed
           ? "Direct component ready"
           : "Direct component required";
@@ -632,7 +668,9 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#nativeDirectOutputDevice").disabled = nativeAudio.direct.applying;
     setDirectAudioError(status.lastError || "");
     var output = findNativeDevice(state.settings.nativeDirectOutputDeviceId, "output");
-    $("#nativeDirectHint").textContent = active
+    $("#nativeDirectHint").textContent = configured && !status.runtimeVerified
+      ? "The profile is stored for this output. UZjam cannot yet verify that the driver is processing your current audio; exclusive or offload playback can bypass endpoint effects."
+      : active
       ? "Every app playing through “" + (output ? output.name : "this output") + "” is processed in place. No virtual cable and no duplicate playback device."
       : installed
         ? "Ready for system-wide EQ on “" + (output ? output.name : "the selected output") + "”."
@@ -649,9 +687,9 @@ import { createSessionPersistence } from "./session-persistence.js";
     renderDirectAudioStatus(nativeAudio.direct.status);
     return invokeNative("native_direct_audio_status", { outputDeviceId: outputId || null }).then(function (status) {
       nativeAudio.direct.applying = false;
-      if (status.active) state.settings.nativeDirectEnabled = true;
+      if (status.configured) state.settings.nativeDirectEnabled = true;
       renderDirectAudioStatus(status);
-      if (status.installed && state.settings.nativeDirectEnabled && !status.active) {
+      if (status.installed && state.settings.nativeDirectEnabled && !status.configured) {
         return applyDirectAudio(true).then(function () { return status; });
       }
       if (!options.silent) showToast(status.installed ? "Direct audio is ready" : "Direct component not installed", status.statusDetail, status.installed ? undefined : "error");
@@ -671,7 +709,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       setDirectAudioError("Choose the output that should receive direct Windows EQ.");
       return Promise.resolve(false);
     }
-    var currentlyEngaged = !!state.settings.nativeDirectEnabled || !!(nativeAudio.direct.status && nativeAudio.direct.status.active);
+    var currentlyEngaged = !!state.settings.nativeDirectEnabled || !!(nativeAudio.direct.status && nativeAudio.direct.status.configured);
     var enabling = automatic ? true : !currentlyEngaged;
     var profile = profileForNative(engineClient.getProfileSync());
     if (!enabling && profile && profile.dsp) profile.dsp.enabled = false;
@@ -686,7 +724,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       state.settings.nativeDirectEnabled = enabling;
       renderDirectAudioStatus(status);
       saveState();
-      if (!automatic) showToast(enabling ? "Direct Windows EQ enabled" : "Direct Windows EQ bypassed", enabling ? "All audio on the selected output now passes through UZjam." : "The endpoint remains ready, but EQ processing is bypassed.");
+      if (!automatic) showToast(enabling ? "Direct EQ profile configured" : "Direct Windows EQ bypassed", enabling ? "The endpoint profile is saved. Driver processing is not independently verified." : "The endpoint profile is disabled.");
       return true;
     }).catch(function (error) {
       nativeAudio.direct.applying = false;
@@ -828,7 +866,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   }
 
   function maybeRecoverNativeAudio(status) {
-    if (!status || status.sourceDeviceId === "uzjam-browser-extension" || status.state !== "failed" || !state.settings.nativeAutoStart || nativeAudio.userStopped || nativeAudio.recovering || nativeAudio.recoveryTimer || nativeAudio.recoveryAttempts >= 5) return;
+    if (!status || status.state !== "failed" || !state.settings.nativeAutoStart || nativeAudio.userStopped || nativeAudio.recovering || nativeAudio.recoveryTimer || nativeAudio.recoveryAttempts >= 5) return;
     nativeAudio.recoveryTimer = setTimeout(attemptNativeRecovery, 750);
   }
 
@@ -847,14 +885,16 @@ import { createSessionPersistence } from "./session-persistence.js";
       setNativeAudioError("The source and output resolve to the same endpoint. Choose a different output to prevent feedback and doubled audio.");
       return Promise.resolve(false);
     }
+    $("#audioElement").pause();
+    var directBypass = Promise.resolve();
     if (state.settings.nativeDirectEnabled) {
       state.settings.nativeDirectEnabled = false;
       var directProfile = profileForNative(engineClient.getProfileSync());
       if (directProfile && directProfile.dsp) directProfile.dsp.enabled = false;
-      invokeNative("native_direct_audio_apply", {
+      directBypass = invokeNative("native_direct_audio_apply", {
         profile: directProfile,
         outputDeviceId: state.settings.nativeDirectOutputDeviceId || null
-      }).then(renderDirectAudioStatus).catch(function () { });
+      }).then(renderDirectAudioStatus);
     }
     nativeAudio.starting = true;
     setNativeAudioError("");
@@ -866,7 +906,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       preferredBufferFrames: Number($("#nativeBufferFrames").value) || 256,
       profile: profileForNative(engineClient.getProfileSync())
     };
-    return invokeNative("native_audio_start", { request: request }).then(function (status) {
+    return directBypass.then(function () { return invokeNative("native_audio_start", { request: request }); }).then(function (status) {
       nativeAudio.starting = false;
       state.settings.nativeInputDeviceId = sourceId;
       state.settings.nativeOutputDeviceId = outputId;
@@ -921,7 +961,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     }).catch(function (error) {
       setNativeAudioError(nativeErrorText(error));
     }).finally(function () {
-      scheduleNativeStatusPoll(nativeAudio.running ? 1000 : 3000);
+      scheduleNativeStatusPoll(nativeAudio.running ? 100 : 3000);
     });
   }
 
@@ -992,9 +1032,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   }
 
   function typeLabel(type) {
-    if (type === "lowshelf") return "Low shelf";
-    if (type === "highshelf") return "High shelf";
-    return "Peak";
+    return ({lowshelf:"Low shelf",highshelf:"High shelf",lowpass:"Low pass",highpass:"High pass",notch:"Notch",bandpass:"Band pass",allpass:"All pass",peaking:"Peak"})[type] || type;
   }
 
   function frequencyToRatio(frequency) {
@@ -1152,8 +1190,11 @@ import { createSessionPersistence } from "./session-persistence.js";
   function setMode(mode) {
     state.mode = mode === "advanced" ? "advanced" : "basic";
     document.body.dataset.mode = state.mode;
+    var peakSection = $(".peak-section");
+    var peakHost = state.mode === "basic" ? $("#basicPeakDock") : $(".inspector-scroll");
+    if (peakSection && peakHost) peakHost.appendChild(peakSection);
     $$(".mode-switch button").forEach(function (button) { button.classList.toggle("active", button.dataset.mode === state.mode); });
-    if (!editorBands().some(function (band) { return band.id === state.selectedBandId; })) state.selectedBandId = editorBands()[0].id;
+    if (!editorBands().some(function (band) { return band.id === state.selectedBandId; })) state.selectedBandId = editorBands()[0] ? editorBands()[0].id : null;
     $("#graphModeLabel").textContent = state.mode === "basic" ? "Six musical tone zones" : (BANK_SPECS[state.advancedBandCount] || BANK_SPECS[10]).label;
     saveState();
   }
@@ -1277,6 +1318,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     var x = (event.clientX - rect.left) / rect.width * 1000;
     var y = (event.clientY - rect.top) / rect.height * 460;
     var band = selectedBand();
+    if (!band) return;
     var fine = event.shiftKey ? .25 : 1;
     var nextFrequency = graphXToFrequency(x);
     var nextGain = graphYToGain(y);
@@ -1284,7 +1326,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       nextFrequency = band.frequency + (nextFrequency - band.frequency) * fine;
       nextGain = band.gain + (nextGain - band.gain) * fine;
     }
-    if (state.mode === "advanced") band.frequency = Math.round(clamp(nextFrequency, 20, 20000));
+    if (state.mode === "advanced" && frequencyAllowed(band, nextFrequency)) band.frequency = Math.round(clamp(nextFrequency, 20, 20000));
     band.gain = round(clamp(nextGain, -bandGainLimit(), bandGainLimit()), 1);
     renderEq({ lightweight: true });
   }
@@ -1304,6 +1346,8 @@ import { createSessionPersistence } from "./session-persistence.js";
     else if (event.key === "ArrowDown") band.gain = round(Math.max(-bandGainLimit(), band.gain - gainStep), 1);
     else handled = false;
     if (handled) {
+      var oldBand = before.bands && before.bands.find(function (item) { return item.id === band.id; });
+      if (oldBand && !frequencyAllowed(band, band.frequency)) band.frequency = oldBand.frequency;
       event.preventDefault();
       state.selectedBandId = band.id;
       pushHistory(before);
@@ -1345,6 +1389,8 @@ import { createSessionPersistence } from "./session-persistence.js";
 
   function renderInspector() {
     var band = selectedBand();
+    $(".inspector").classList.toggle("no-selection", !band);
+    if (!band) { $("#selectedBandTitle").textContent = "Add a band to begin"; return; }
     var index = state.bands.indexOf(band);
     $("#selectedBandTitle").textContent = String(index + 1).padStart(2, "0") + " · " + typeLabel(band.type);
     $("#bandEnabledInput").checked = band.enabled;
@@ -1353,6 +1399,9 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#frequencyRange").value = frequencyToRange(band.frequency);
     setRangeProgress($("#frequencyRange"), 0, 1000, $("#frequencyRange").value);
     $("#gainInput").value = Number(band.gain).toFixed(1);
+    var hasGain = ["peaking", "lowshelf", "highshelf"].indexOf(band.type) !== -1;
+    $("#gainInput").disabled = !hasGain;
+    $("#gainRange").disabled = !hasGain;
     $("#gainRange").value = band.gain;
     setRangeProgress($("#gainRange"), -18, 18, band.gain);
     $("#qInput").value = Number(band.q).toFixed(2);
@@ -1382,9 +1431,12 @@ import { createSessionPersistence } from "./session-persistence.js";
     return [preamp].concat(bands);
   }
 
-  function setFaderValue(item, value, lightweight) {
-    if (item.preamp) state.preampDb = round(clamp(Number(value) || 0, -24, 12), 1);
-    else item.band.gain = round(clamp(Number(value) || 0, -bandGainLimit(), bandGainLimit()), 1);
+  function setFaderValue(item, value, lightweight, exact) {
+    var amount = Number(value);
+    if (!isFinite(amount)) return;
+    if (item.preamp) state.preampDb = round(exact && state.mode === "advanced" ? amount : clamp(amount, -24, 12), 1);
+    else item.band.gain = round(exact && state.mode === "advanced" ? amount : clamp(amount, -bandGainLimit(), bandGainLimit()), 1);
+    syncEngineAnalysis();
     renderGraph(true);
     renderSafety();
     updateFaderValues();
@@ -1397,7 +1449,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     var rack = $("#linearEqRack");
     rack.innerHTML = "";
     var items = faderItems();
-    $("#linearEqCount").textContent = (state.mode === "basic" ? "7 controls" : state.advancedBandCount + " bands + preamp");
+    $("#linearEqCount").textContent = (state.mode === "basic" ? "7 controls" : state.bands.length + " bands + preamp");
     items.forEach(function (item) {
       var limit = item.preamp ? 24 : bandGainLimit();
       var min = item.preamp ? -24 : -limit;
@@ -1407,7 +1459,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       lane.dataset.faderId = item.id;
       lane.innerHTML = '<span class="fader-index">' + escapeHtml(item.short) + '</span><strong>' + escapeHtml(item.label) + '</strong>' +
         '<input class="vertical-fader" type="range" min="' + min + '" max="' + max + '" step=".1" value="' + item.gain + '" aria-label="' + escapeHtml(item.label) + ' gain">' +
-        '<input class="fader-number" type="number" min="' + min + '" max="' + max + '" step=".1" value="' + Number(item.gain).toFixed(1) + '" aria-label="' + escapeHtml(item.label) + ' exact gain in decibels">' +
+        '<input class="fader-number" type="number" ' + (state.mode === "basic" ? 'min="' + min + '" max="' + max + '" ' : '') + 'step=".1" value="' + Number(item.gain).toFixed(1) + '" aria-label="' + escapeHtml(item.label) + ' exact gain in decibels">' +
         '<small>' + escapeHtml(item.range) + '</small><button type="button">Reset</button>';
       var range = $(".vertical-fader", lane);
       var number = $(".fader-number", lane);
@@ -1415,7 +1467,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       range.addEventListener("keydown", beginControlEdit);
       number.addEventListener("focus", beginControlEdit);
       range.addEventListener("input", function () { number.value = Number(range.value).toFixed(1); setFaderValue(item, range.value, true); });
-      number.addEventListener("input", function () { range.value = number.value; setFaderValue(item, number.value, true); });
+      number.addEventListener("input", function () { if (!number.value) return; range.value = number.value; setFaderValue(item, number.value, true, true); });
       range.addEventListener("change", endControlEdit);
       number.addEventListener("change", endControlEdit);
       number.addEventListener("blur", function () { if (controlSnapshot) endControlEdit(); });
@@ -1470,6 +1522,12 @@ import { createSessionPersistence } from "./session-persistence.js";
     $$('[data-band-count]').forEach(function (button) { button.classList.toggle("active", Number(button.dataset.bandCount) === state.advancedBandCount); });
     $("#resolutionNote").textContent = BANK_SPECS[state.advancedBandCount].note;
     $("#graphModeLabel").textContent = state.mode === "basic" ? "Six musical tone zones" : BANK_SPECS[state.advancedBandCount].label;
+    var preciseCount = state.bands.filter(function (band) { return band.enabled && (Math.abs(band.gain) > .001 || ["peaking", "lowshelf", "highshelf"].indexOf(band.type) === -1); }).length;
+    var note = $("#underlyingTuningNote");
+    if (note) {
+      note.hidden = state.mode !== "basic" || !preciseCount;
+      $("span", note).textContent = preciseCount + " precise profile " + (preciseCount === 1 ? "filter also shapes" : "filters also shape") + " your sound beneath these tone controls.";
+    }
     $$('[data-editor-style]').forEach(function (button) {
       var active = button.dataset.editorStyle === state.editorStyle;
       button.classList.toggle("active", active);
@@ -1553,6 +1611,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#compareButton").textContent = state.compareBypass ? "B · Original" : "A/B Compare";
     renderGraph(!!options.lightweight);
     renderSafety();
+    renderEditorChrome();
     renderToneZoneRail();
     if (options.lightweight) {
       updateFaderValues();
@@ -1593,6 +1652,8 @@ import { createSessionPersistence } from "./session-persistence.js";
         '<label class="album-select"><input type="checkbox" aria-label="Select ' + escapeHtml(item.album) + '"></label>' +
         '<div class="album-art"><span>' + escapeHtml(initials(item.album)) + '</span><button class="album-play" aria-label="Play ' + escapeHtml(item.title) + '"><svg><use href="#i-play"/></svg></button></div>' +
         '<div class="album-meta"><strong>' + escapeHtml(item.album) + '</strong><span>' + escapeHtml(item.artist) + ' · ' + escapeHtml(item.format || "Local audio") + '</span></div>';
+      var artwork = artworkUrls.get(item.id);
+      if (artwork) { $(".album-art", article).style.backgroundImage = 'url("' + artwork + '")'; $(".album-art", article).classList.add("has-cover"); }
       var checkbox = $("input", article);
       checkbox.checked = librarySelection.has(item.id);
       checkbox.addEventListener("change", function () {
@@ -1602,11 +1663,12 @@ import { createSessionPersistence } from "./session-persistence.js";
       });
       $(".album-play", article).addEventListener("click", function () {
         if (item.demo || !fileObjects.has(item.id)) {
-          showToast("Choose the local file", "The library examples show layout only. Load your copy to hear it through UZjam.");
+          showToast("Restore file access", "Select this local file again to reconnect it to your library.");
           $("#audioFileInput").click();
           return;
         }
         var queueTrack = libraryItemToQueueTrack(item);
+        releaseQueueUrls(state.queue);
         state.queue = [queueTrack];
         state.currentQueueIndex = 0;
         loadTrack(0, true);
@@ -1708,11 +1770,11 @@ import { createSessionPersistence } from "./session-persistence.js";
   function applyProfile(profile, starter) {
     pushHistory();
     if (profile.uzjamProfile) {
-      hydrateEditorFromProfile(profile.uzjamProfile);
+      hydrateEditorFromProfile(profile.uzjamProfile, profile);
       state.uzjamProfile = clone(profile.uzjamProfile);
       state.activeProfileId = starter ? uid("starter-session") : profile.id;
       state.activeProfileName = profile.name;
-      state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0]).id;
+      state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0] || {}).id || null;
       soloBandId = null;
       setProfileDockOpen(false);
       renderEq();
@@ -1733,6 +1795,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     state.handling = profile.handling || "auto";
     state.headroomEnabled = state.handling !== "clip";
     state.manualHeadroom = Number(profile.manualHeadroom == null ? 4 : profile.manualHeadroom);
+    state.truePeakGuard = !!profile.truePeakGuard;
     state.activeProfileId = starter ? uid("starter-session") : profile.id;
     state.activeProfileName = profile.name;
     state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0]).id;
@@ -1778,6 +1841,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   function queueAction(index, action) {
     if (action === "remove") {
       var removedCurrent = index === state.currentQueueIndex;
+      releaseQueueUrls([state.queue[index]]);
       state.queue.splice(index, 1);
       if (removedCurrent) {
         $("#audioElement").pause();
@@ -1903,6 +1967,13 @@ import { createSessionPersistence } from "./session-persistence.js";
     }
     localAudioSourceNode = audioContext.createMediaElementSource($("#audioElement"));
     audioSourceNode = localAudioSourceNode;
+    audioReady = audioContext.audioWorklet ? audioContext.audioWorklet.addModule(new URL("limiter-worklet.js", document.baseURI).href).then(function () {
+      limiterNode = new AudioWorkletNode(audioContext, "uzjam-lookahead-limiter", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit" });
+      rebuildAudioGraph();
+    }).catch(function (error) {
+      showToast("Look-ahead limiter unavailable", "This browser could not load the audio processor. Disable the limiter to continue with static headroom only.", "error");
+      if (state.truePeakGuard) throw error;
+    }) : Promise.resolve();
     rebuildAudioGraph();
     return audioContext;
   }
@@ -1921,21 +1992,25 @@ import { createSessionPersistence } from "./session-persistence.js";
   }
 
   function isPlaybackActive() {
-    return isTabCaptureActive() || !$("#audioElement").paused;
+    return (!tabCapture.native && isTabCaptureActive()) || !$("#audioElement").paused;
   }
 
   function rebuildAudioGraph() {
     if (!audioContext || !audioSourceNode) return;
-    syncEngineAnalysis();
+    if (!engineAnalysis || engineAnalysis.sampleRateHz !== audioContext.sampleRate) syncEngineAnalysis();
     disconnectAudioGraph();
     try { audioSourceNode.disconnect(); } catch (error) { }
 
     var nodes = [];
     var safety = currentHeadroom();
     var inputGain = audioContext.createGain();
+    var inputAnalyzer = audioContext.createAnalyser();
+    inputAnalyzer.fftSize = 2048;
     var preGain = audioContext.createGain();
     var splitter = audioContext.createChannelSplitter(2);
     var merger = audioContext.createChannelMerger(2);
+    var monitorSplitter = audioContext.createChannelSplitter(2);
+    var outputMerger = audioContext.createChannelMerger(2);
     var analyzer = audioContext.createAnalyser();
     var channelAnalyzers = [];
     var filterNodes = [];
@@ -1948,9 +2023,10 @@ import { createSessionPersistence } from "./session-persistence.js";
     inputGain.channelInterpretation = "speakers";
     inputGain.gain.value = 1;
     preGain.gain.value = state.eqEnabled && !state.compareBypass ? safety.effectivePreampLinear : 1;
-    nodes.push(inputGain, preGain, splitter, merger, analyzer);
+    nodes.push(inputGain, inputAnalyzer, preGain, splitter, merger, monitorSplitter, outputMerger, analyzer);
     audioSourceNode.connect(inputGain);
-    inputGain.connect(preGain);
+    inputGain.connect(inputAnalyzer);
+    inputAnalyzer.connect(preGain);
     preGain.connect(splitter);
 
     ["left", "right"].forEach(function (channel, channelIndex) {
@@ -1970,9 +2046,9 @@ import { createSessionPersistence } from "./session-persistence.js";
       activeBands.forEach(function (band) {
         var filter = audioContext.createBiquadFilter();
         filter.type = band.type;
-        filter.frequency.value = clamp(band.frequency, 20, audioContext.sampleRate * .45);
+        filter.frequency.value = effectiveFilterFrequencyHz(band.frequency, audioContext.sampleRate);
         filter.gain.value = effectiveGainForBand(band);
-        filter.Q.value = clamp(band.q, .1, 24);
+        filter.Q.value = band.type === "lowpass" || band.type === "highpass" ? 20 * Math.log10(band.q) : band.q;
         nodes.push(filter);
         filterNodes.push({ bandId: band.id, channel: channel, node: filter });
         if (!firstNode) firstNode = filter;
@@ -1985,15 +2061,24 @@ import { createSessionPersistence } from "./session-persistence.js";
       } else {
         splitter.connect(channelGain, channelIndex, 0);
       }
-      channelGain.connect(channelAnalyzer);
-      channelAnalyzer.connect(merger, 0, channelIndex);
+      channelGain.connect(merger, 0, channelIndex);
+      monitorSplitter.connect(channelAnalyzer, channelIndex, 0);
+      channelAnalyzer.connect(outputMerger, 0, channelIndex);
     });
 
-    merger.connect(analyzer);
+    if (limiterNode) {
+      try { limiterNode.disconnect(); } catch (error) { }
+      merger.connect(limiterNode);
+      limiterNode.connect(monitorSplitter);
+      applyLimiterParameters();
+    } else merger.connect(monitorSplitter);
+    outputMerger.connect(analyzer);
     analyzer.connect(audioContext.destination);
     audioGraph = {
       nodes: nodes,
       inputGain: inputGain,
+      inputAnalyzer: inputAnalyzer,
+      inputBuffer: new Float32Array(inputAnalyzer.fftSize),
       preGain: preGain,
       analyzer: analyzer,
       channelAnalyzers: channelAnalyzers,
@@ -2015,11 +2100,20 @@ import { createSessionPersistence } from "./session-persistence.js";
     audioGraph.filterNodes.forEach(function (entry) {
       var band = allBands.find(function (item) { return item.id === entry.bandId; });
       if (!band) return;
-      entry.node.frequency.setTargetAtTime(clamp(band.frequency, 20, audioContext.sampleRate * .45), now, .012);
+      entry.node.frequency.setTargetAtTime(effectiveFilterFrequencyHz(band.frequency, audioContext.sampleRate), now, .012);
       entry.node.gain.setTargetAtTime(effectiveGainForBand(band), now, .012);
-      entry.node.Q.setTargetAtTime(clamp(band.q, .1, 24), now, .012);
+      entry.node.Q.setTargetAtTime(band.type === "lowpass" || band.type === "highpass" ? 20 * Math.log10(band.q) : band.q, now, .012);
     });
     audioGraph.safety = safety;
+    applyLimiterParameters();
+  }
+
+  function applyLimiterParameters() {
+    if (!limiterNode || !audioContext) return;
+    var enabled = state.truePeakGuard && state.eqEnabled && !state.compareBypass && state.handling !== "clip";
+    limiterNode.parameters.get("enabled").setValueAtTime(enabled ? 1 : 0, audioContext.currentTime);
+    var margin = state.uzjamProfile && state.uzjamProfile.dsp.safetyMarginDb;
+    limiterNode.parameters.get("ceilingDb").setValueAtTime(-Math.max(0, isFinite(margin) ? margin : 1), audioContext.currentTime);
   }
 
   function meterStats(analyzer, buffer) {
@@ -2064,6 +2158,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       if (!audioGraph || !audioGraph.analyzer) return;
       var leftStats = meterStats(audioGraph.channelAnalyzers[0], audioGraph.timeBuffers[0]);
       var rightStats = meterStats(audioGraph.channelAnalyzers[1], audioGraph.timeBuffers[1]);
+      var inputStats = meterStats(audioGraph.inputAnalyzer, audioGraph.inputBuffer);
       var peak = Math.max(leftStats.peak, rightStats.peak);
       var peakDb = Math.max(leftStats.peakDb, rightStats.peakDb);
       if (peak >= .999) {
@@ -2077,7 +2172,7 @@ import { createSessionPersistence } from "./session-persistence.js";
         var meterPercent = clamp((peakDb + 48) / 48 * 100, 0, 100);
         $("#telemetryBar").style.width = meterPercent + "%";
         $("#telemetryBar").style.background = peakDb > -1 ? "var(--red)" : peakDb > -6 ? "var(--amber)" : "var(--green)";
-        $("#inputLevelLabel").textContent = peakDb > -99 ? peakDb.toFixed(1) + " dBFS" : "−∞ dBFS";
+        $("#inputLevelLabel").textContent = inputStats.peakDb > -99 ? inputStats.peakDb.toFixed(1) + " dBFS" : "−∞ dBFS";
         $("#outputLevelLabel").textContent = peakDb > -99 ? peakDb.toFixed(1) + " dBFS" : "−∞ dBFS";
         if (state.settings.analyzer && (state.monitorMode === "spectrum" || state.graphMode !== "response")) drawSpectrum(audioGraph.analyzer);
         lastMeterUpdate = timestamp;
@@ -2138,6 +2233,19 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#monitorSpectrumArea").setAttribute("d", monitorPath + " L304 232 L18 232 Z");
   }
 
+  function drawNativeSpectrum(levels) {
+    var graphPath = "", monitorPath = "";
+    levels.slice(0, 96).forEach(function (db, index) {
+      var ratio = index / 95;
+      var level = clamp((Number(db) + 96) / 96, 0, 1);
+      graphPath += (index ? " L" : "M") + frequencyToGraphX(ratioToFrequency(ratio)).toFixed(2) + " " + (GRAPH.bottom - level * GRAPH.height * .72).toFixed(2);
+      monitorPath += (index ? " L" : "M") + (18 + ratio * 286).toFixed(2) + " " + (232 - level * 208).toFixed(2);
+    });
+    $("#spectrumPath").setAttribute("d", graphPath);
+    $("#monitorSpectrumPath").setAttribute("d", monitorPath);
+    $("#monitorSpectrumArea").setAttribute("d", monitorPath + " L304 232 L18 232 Z");
+  }
+
   function randomColor(seed) {
     var colors = ["#795fb0", "#477c88", "#9a5b62", "#a16c45", "#556f9a", "#657d62", "#8b537e"];
     var total = String(seed || "").split("").reduce(function (sum, char) { return sum + char.charCodeAt(0); }, 0);
@@ -2155,21 +2263,23 @@ import { createSessionPersistence } from "./session-persistence.js";
       showToast("No supported audio found", "Choose FLAC, ALAC, WAV, AIFF, MP3, M4A, AAC, OGG, or Opus files.", "error");
       return [];
     }
-    var existingKeys = new Set(state.library.map(function (item) { return (item.filename || item.title) + ":" + (item.size || 0); }));
+    var existingItems = new Map(state.library.map(function (item) { return [(item.filename || item.title) + ":" + (item.size || 0), item]; }));
     var duplicates = 0;
+    var restored = 0;
     var addedItems = [];
     files.forEach(function (file) {
       var key = file.name + ":" + file.size;
-      if (existingKeys.has(key)) {
-        duplicates += 1;
+      if (existingItems.has(key)) {
+        var existing = existingItems.get(key);
+        if (reconnectLocalFile(existing, file, fileObjects, state.queue)) { restored += 1; refreshLocalMetadata(existing, file); }
+        else duplicates += 1;
         return;
       }
-      existingKeys.add(key);
       var extension = file.name.split(".").pop().toUpperCase();
       var item = {
         id: uid("local"),
         title: titleFromFilename(file.name),
-        artist: "Local file",
+        artist: "Unknown artist",
         album: sourceLabel || "Imported",
         filename: file.name,
         size: file.size,
@@ -2178,8 +2288,10 @@ import { createSessionPersistence } from "./session-persistence.js";
         demo: false
       };
       fileObjects.set(item.id, file);
+      existingItems.set(key, item);
       state.library.push(item);
       addedItems.push(item);
+      refreshLocalMetadata(item, file);
     });
 
     if (addedItems.length) {
@@ -2192,8 +2304,34 @@ import { createSessionPersistence } from "./session-persistence.js";
       saveState();
       showToast("Added " + addedItems.length + (addedItems.length === 1 ? " track" : " tracks"), "Ready in your library and queue.");
     }
+    if (restored) {
+      var current = state.queue[state.currentQueueIndex];
+      if (current && current.playable) loadTrack(state.currentQueueIndex, false);
+      renderLibrary(); renderQueue(); saveState();
+      showToast("File access restored", restored + (restored === 1 ? " track is" : " tracks are") + " available again. Press Play when ready.");
+    }
     if (duplicates && state.settings.duplicateReport) showToast("Skipped " + duplicates + (duplicates === 1 ? " duplicate" : " duplicates"), "Existing files were left unchanged.");
     return addedItems;
+  }
+
+  function refreshLocalMetadata(item, file) {
+    parseBlob(file, { duration: true }).then(function (metadata) {
+      if (!state.library.some(function (entry) { return entry.id === item.id; })) return;
+      var tags = metadata.common || {};
+      item.title = tags.title || titleFromFilename(file.name);
+      item.artist = tags.artist || "Unknown artist";
+      item.album = tags.album || item.album;
+      item.duration = Number(metadata.format.duration) || 0;
+      var format = metadata.format;
+      item.format = [format.codec || format.container || item.format, format.bitsPerSample ? format.bitsPerSample + " bit" : "", format.sampleRate ? format.sampleRate / 1000 + " kHz" : ""].filter(Boolean).join(" · ");
+      var picture = tags.picture && tags.picture[0];
+      if (picture && picture.data.byteLength <= 8 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/i.test(picture.format)) {
+        if (artworkUrls.has(item.id)) URL.revokeObjectURL(artworkUrls.get(item.id));
+        artworkUrls.set(item.id, URL.createObjectURL(new Blob([picture.data], { type: picture.format })));
+      }
+      state.queue.forEach(function (track) { if (track.libraryId === item.id) Object.assign(track, { title: item.title, artist: item.artist, album: item.album, format: item.format, duration: item.duration }); });
+      renderLibrary(); renderQueue(); if (!isTabCaptureActive()) renderLocalPlayerChrome(); saveState();
+    }).catch(function () { /* A playable file can have absent or unsupported tags. */ });
   }
 
   function tabCaptureSupport() {
@@ -2373,7 +2511,8 @@ import { createSessionPersistence } from "./session-persistence.js";
     options = options || {};
     var wasNative = tabCapture.native || (nativeAudio.status && nativeAudio.status.sourceDeviceId === "uzjam-browser-extension");
     if (wasNative && nativeAudio.available) {
-      invokeNative("native_extension_audio_stop").then(function (status) {
+      nativeCaptureOperation = nativeCaptureOperation.catch(function () {}).then(function () { return invokeNative("native_extension_audio_stop"); });
+      nativeCaptureOperation.then(function (status) {
         nativeAudio.running = false;
         renderNativeAudioStatus(status);
       }).catch(function (error) {
@@ -2441,11 +2580,13 @@ import { createSessionPersistence } from "./session-persistence.js";
         return;
       }
       if (!context) throw new Error("Web Audio unavailable");
+      await audioReady;
+      if (requestId !== tabCapture.requestId) { stopMediaStream(capturedStream); return; }
 
       var videoTrack = capturedStream.getVideoTracks()[0];
       var audioTrack = capturedStream.getAudioTracks()[0];
       var displaySurface = videoTrack && videoTrack.getSettings ? videoTrack.getSettings().displaySurface : "";
-      if (displaySurface && displaySurface !== "browser") {
+      if (displaySurface !== "browser") {
         var wrongSurface = new Error("A browser tab is required.");
         wrongSurface.captureCode = "wrong-surface";
         throw wrongSurface;
@@ -2456,7 +2597,7 @@ import { createSessionPersistence } from "./session-persistence.js";
         throw noAudio;
       }
       var audioSettings = audioTrack.getSettings ? audioTrack.getSettings() : {};
-      if (audioSettings.suppressLocalAudioPlayback === false) {
+      if (audioSettings.suppressLocalAudioPlayback !== true) {
         var unsuppressed = new Error("The original tab audio remains audible.");
         unsuppressed.captureCode = "unsuppressed";
         throw unsuppressed;
@@ -2549,23 +2690,29 @@ import { createSessionPersistence } from "./session-persistence.js";
     renderSignal();
     announceCapture("Waiting for the UZjam Chrome extension");
     try {
+      await nativeCaptureOperation.catch(function () {});
+      if (requestId !== tabCapture.requestId) return;
       if (!nativeAudio.devices) await refreshNativeDevices({ silent: true });
+      if (requestId !== tabCapture.requestId) return;
       var outputId = $("#nativeOutputDevice").value || state.settings.nativeOutputDeviceId;
       if (!outputId) throw new Error("Connect your DAC, then choose it as the Listening output in Settings.");
       if (state.settings.nativeDirectEnabled) {
         state.settings.nativeDirectEnabled = false;
         var bypass = profileForNative(engineClient.getProfileSync());
         if (bypass && bypass.dsp) bypass.dsp.enabled = false;
-        invokeNative("native_direct_audio_apply", {
+        await invokeNative("native_direct_audio_apply", {
           profile: bypass,
           outputDeviceId: state.settings.nativeDirectOutputDeviceId || null
-        }).then(renderDirectAudioStatus).catch(function () { });
+        }).then(renderDirectAudioStatus);
       }
-      var status = await invokeNative("native_extension_audio_start", { request: {
+      if (requestId !== tabCapture.requestId) return;
+      $("#audioElement").pause();
+      nativeCaptureOperation = invokeNative("native_extension_audio_start", { request: {
         outputDeviceId: outputId,
         preferredBufferFrames: Number($("#nativeBufferFrames").value) || 256,
         profile: profileForNative(engineClient.getProfileSync())
       } });
+      var status = await nativeCaptureOperation;
       if (requestId !== tabCapture.requestId) return;
       nativeAudio.userStopped = false;
       renderNativeAudioStatus(status);
@@ -2673,14 +2820,29 @@ import { createSessionPersistence } from "./session-persistence.js";
     }
     var context = ensureAudioContext();
     if (!context) return;
-    context.resume().then(function () {
+    var stopOtherRoute = nativeAudio.running ? stopNativeAudio({ silent: true }) : Promise.resolve(true);
+    if (state.settings.nativeDirectEnabled && nativeAudio.available) {
+      var bypass = profileForNative(engineClient.getProfileSync());
+      bypass.dsp.enabled = false;
+      stopOtherRoute = stopOtherRoute.then(function () { return invokeNative("native_direct_audio_apply", { profile: bypass, outputDeviceId: state.settings.nativeDirectOutputDeviceId }); }).then(function (status) { state.settings.nativeDirectEnabled = false; renderDirectAudioStatus(status); });
+    }
+    Promise.all([context.resume(), audioReady, stopOtherRoute]).then(function () {
+      if (state.truePeakGuard && !limiterNode) throw new Error("The look-ahead limiter is unavailable in this browser.");
       return audio.play();
     }).then(function () {
       updatePlayButton();
       startAnalyzer();
     }).catch(function () {
-      showToast("Playback needs a tap", "Press play again after the browser finishes loading the local file.", "error");
+      showToast("Playback could not start", audio.error ? audioPlaybackError(audio.error) : "Press Play again to allow audio. If the file still fails, try a supported WAV, FLAC, MP3 or AAC copy.", "error");
     });
+  }
+
+  function audioPlaybackError(error) {
+    if (!error) return "The file could not be decoded. Try another copy or format.";
+    if (error.code === 4) return "This browser cannot decode the file's codec or container. Try WAV, FLAC, MP3 or AAC supported by this browser.";
+    if (error.code === 3) return "Audio decoding failed. The file may be damaged or use an unsupported codec.";
+    if (error.code === 2) return "The local audio could not be read. Select the file again.";
+    return "Playback was interrupted. Select the file again and press Play.";
   }
 
   function updatePlayButton() {
@@ -2710,6 +2872,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       var matches = state.library.filter(function (item) { return item.filename && names.indexOf(item.filename.toLowerCase()) !== -1 && fileObjects.has(item.id); });
       if (matches.length) {
         matches.sort(function (a, b) { return names.indexOf(a.filename.toLowerCase()) - names.indexOf(b.filename.toLowerCase()); });
+        releaseQueueUrls(state.queue);
         state.queue = matches.map(libraryItemToQueueTrack);
         state.currentQueueIndex = 0;
         loadTrack(0, false);
@@ -2725,6 +2888,10 @@ import { createSessionPersistence } from "./session-persistence.js";
   }
 
   function validatePreset(data) {
+    if (data && data.schemaVersion != null) {
+      var canonicalProfile = parseUzjamPresetFile(JSON.stringify(data));
+      return { name: canonicalProfile.name, uzjamProfile: canonicalProfile };
+    }
     var candidate = data && Array.isArray(data.bands) ? data.bands : data && Array.isArray(data.filters) ? data.filters : null;
     var canonical = data && data.schemaVersion === 1 && data.dsp && Array.isArray(data.filters);
     if (!candidate || !candidate.length) throw new Error("No bands were found in this JSON file.");
@@ -2734,7 +2901,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       if (type === "peak" || type === "pk" || type === "bell") type = "peaking";
       if (type === "ls" || type === "lowshelf") type = "lowshelf";
       if (type === "hs" || type === "highshelf") type = "highshelf";
-      if (["peaking", "lowshelf", "highshelf"].indexOf(type) === -1) type = "peaking";
+      if (["peaking", "lowshelf", "highshelf", "lowpass", "highpass", "notch", "bandpass", "allpass"].indexOf(type) === -1) throw new Error("Unsupported filter type: " + type);
       var frequency = Number(band.frequencyHz != null ? band.frequencyHz : band.frequency != null ? band.frequency : band.fc);
       var gain = Number(band.gainDb != null ? band.gainDb : band.gain);
       var q = Number(band.q != null ? band.q : band.Q);
@@ -2742,9 +2909,9 @@ import { createSessionPersistence } from "./session-persistence.js";
       return {
         id: band.id || uid("band"),
         type: type,
-        frequency: clamp(frequency, 20, 20000),
-        gain: clamp(gain, -18, 18),
-        q: isFinite(q) ? clamp(q, .1, 24) : .7,
+        frequency: frequency,
+        gain: gain,
+        q: isFinite(q) && q > 0 ? q : .7,
         channel: band.channel === "stereo" ? "both" : ["left", "right", "both"].indexOf(band.channel) !== -1 ? band.channel : "both",
         enabled: band.enabled !== false
       };
@@ -2786,12 +2953,21 @@ import { createSessionPersistence } from "./session-persistence.js";
       var data = JSON.parse(text);
       var preset = validatePreset(data);
       pushHistory();
+      if (preset.uzjamProfile) {
+        state.uzjamProfile = preset.uzjamProfile;
+        hydrateEditorFromProfile(preset.uzjamProfile);
+        state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0] || {}).id || null;
+        soloBandId = null;
+        renderEq(); saveState(); navigate("studio");
+        showToast("Profile imported", preset.name + " · all filter types and profile settings preserved.");
+        return;
+      }
       state.bands = preset.bands;
       state.bandBanks = preset.bandBanks;
       state.advancedBandCount = preset.advancedBandCount;
       state.toneBands = preset.toneBands;
       state.preampDb = preset.preampDb;
-      state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0]).id;
+      state.selectedBandId = (state.mode === "basic" ? state.toneBands[0] : state.bands[0] || {}).id || null;
       state.handling = preset.handling;
       state.headroomEnabled = preset.handling !== "clip";
       state.manualHeadroom = preset.manualHeadroom;
@@ -2861,13 +3037,21 @@ import { createSessionPersistence } from "./session-persistence.js";
   function updateSelectedBand(property, value, lightweight) {
     var band = selectedBand();
     if (!band) return;
-    if (property === "frequency") band.frequency = clamp(Number(value) || 20, 20, 20000);
-    else if (property === "gain") band.gain = round(clamp(Number(value) || 0, -bandGainLimit(), bandGainLimit()), 1);
+    if (!isFinite(Number(value)) || value === "") return;
+    if (property === "frequency") {
+      var candidateFrequency = clamp(Number(value) || 20, 20, 20000);
+      if (!frequencyAllowed(band, candidateFrequency)) return;
+      band.frequency = candidateFrequency;
+    }
+    else if (property === "gain") band.gain = round(state.mode === "advanced" ? Number(value) : clamp(Number(value), -bandGainLimit(), bandGainLimit()), 1);
     else if (property === "q") band.q = round(clamp(Number(value) || .1, .1, 24), 2);
     renderEq({ lightweight: !!lightweight });
   }
 
   function addBandAt(frequency, gain) {
+    if (!state.settings.nearbyBands && state.bands.some(function (other) { return Math.abs(Math.log2(other.frequency / (frequency || 1000))) < 1 / 24; })) {
+      showToast("A nearby band already exists", "Enable Nearby bands in Settings to add filters within 1/24 octave."); return;
+    }
     pushHistory();
     var band = {
       id: uid("band"),
@@ -2885,6 +3069,10 @@ import { createSessionPersistence } from "./session-persistence.js";
     showToast("Band added", "Band " + state.bands.length + " is ready for precise tuning.");
   }
 
+  function frequencyAllowed(band, frequency) {
+    return state.settings.nearbyBands || !state.bands.some(function (other) { return other.id !== band.id && Math.abs(Math.log2(other.frequency / frequency)) < 1 / 24; });
+  }
+
   function requestUnsafe(action) {
     pendingUnsafeAction = action;
     $("#clipAcknowledge").checked = false;
@@ -2896,6 +3084,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     pushHistory();
     state.handling = "clip";
     state.headroomEnabled = false;
+    state.truePeakGuard = false;
     pendingUnsafeAction = null;
     renderEq();
     saveState();
@@ -2929,6 +3118,7 @@ import { createSessionPersistence } from "./session-persistence.js";
   }
 
   function bindEvents() {
+    $("#inspectUnderlyingTuning").addEventListener("click", function () { setMode("advanced"); renderEq(); });
     $$(".nav-trigger, .nav-item").forEach(function (button) {
       button.addEventListener("click", function () { navigate(button.dataset.view); });
     });
@@ -3114,7 +3304,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       input.addEventListener("focus", beginControlEdit);
       input.addEventListener("pointerdown", beginControlEdit);
       input.addEventListener("input", function () {
-        var value = clamp(Number(input.value) || 0, 0, 24);
+        var value = Math.max(0, Number(input.value) || 0);
         state.manualHeadroom = round(value, 1);
         if (state.handling === "auto" || state.handling === "clip") state.handling = "curve";
         state.headroomEnabled = true;
@@ -3124,8 +3314,11 @@ import { createSessionPersistence } from "./session-persistence.js";
     });
 
     $("#truePeakGuardInput").addEventListener("change", function () {
+      if (this.checked && audioContext && !limiterNode && !nativeAudio.running) { this.checked = false; showToast("Limiter unavailable", "The browser processor could not load. Keep Auto headroom or use the Windows audio route.", "error"); return; }
       pushHistory();
+      if (this.checked && state.handling === "clip") { state.handling = "auto"; state.headroomEnabled = true; }
       state.truePeakGuard = this.checked;
+      if (state.uzjamProfile) state.uzjamProfile.dsp.safetyMarginDb = this.checked ? 1 : .3;
       renderEq();
       saveState();
     });
@@ -3265,7 +3458,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#bulkRemoveButton").addEventListener("click", function () {
       var count = librarySelection.size;
       state.library = state.library.filter(function (item) { return !librarySelection.has(item.id); });
-      librarySelection.forEach(function (id) { fileObjects.delete(id); });
+      librarySelection.forEach(function (id) { fileObjects.delete(id); if (artworkUrls.has(id)) URL.revokeObjectURL(artworkUrls.get(id)); artworkUrls.delete(id); });
       librarySelection.clear();
       renderLibrary();
       saveState();
@@ -3280,6 +3473,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       setTimeout(function () { $("#newProfileName").focus(); }, 40);
     });
     $("#newProfileForm").addEventListener("submit", function (event) {
+      if (event.submitter && event.submitter.value === "cancel") return;
       event.preventDefault();
       var name = $("#newProfileName").value.trim();
       if (!name) return;
@@ -3295,6 +3489,8 @@ import { createSessionPersistence } from "./session-persistence.js";
         device: $("#newProfileDevice").value.trim() || "Custom output",
         color: randomColor(name),
         uzjamProfile: canonical,
+        advancedBandCount: state.advancedBandCount,
+        bandBanks: clone(state.bandBanks),
         user: true
       };
       state.profiles.unshift(profile);
@@ -3310,6 +3506,7 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#shuffleQueueButton").addEventListener("click", shuffleQueue);
     $("#clearQueueButton").addEventListener("click", function () {
       $("#audioElement").pause();
+      releaseQueueUrls(state.queue);
       state.queue = [];
       state.currentQueueIndex = -1;
       clearPlayer();
@@ -3350,7 +3547,13 @@ import { createSessionPersistence } from "./session-persistence.js";
     var audio = $("#audioElement");
     audio.addEventListener("play", updatePlayButton);
     audio.addEventListener("pause", updatePlayButton);
+    audio.addEventListener("pause", saveState);
+    audio.addEventListener("error", function () { showToast("This file could not be played", audioPlaybackError(audio.error), "error"); updatePlayButton(); });
     audio.addEventListener("loadedmetadata", function () {
+      if (pendingPlaybackPosition > 0 && state.settings.resumePlayback) {
+        audio.currentTime = Math.min(pendingPlaybackPosition, isFinite(audio.duration) ? audio.duration : pendingPlaybackPosition);
+        pendingPlaybackPosition = 0;
+      }
       $("#durationTime").textContent = formatTime(audio.duration);
       var current = state.queue[state.currentQueueIndex];
       if (current) current.duration = audio.duration;
@@ -3358,6 +3561,7 @@ import { createSessionPersistence } from "./session-persistence.js";
       saveState();
     });
     audio.addEventListener("timeupdate", function () {
+      if (state.settings.resumePlayback && Math.abs(audio.currentTime - (state.playbackPosition || 0)) >= 5) { state.playbackPosition = audio.currentTime; saveState(); }
       $("#elapsedTime").textContent = formatTime(audio.currentTime);
       $("#durationTime").textContent = formatTime(audio.duration);
       $("#seekRange").value = isFinite(audio.duration) && audio.duration > 0 ? audio.currentTime / audio.duration * 100 : 0;
@@ -3398,11 +3602,24 @@ import { createSessionPersistence } from "./session-persistence.js";
     $("#resumePlaybackInput").addEventListener("change", function () { state.settings.resumePlayback = this.checked; saveState(); });
     $("#nativeInputDevice").addEventListener("change", function () { state.settings.nativeInputDeviceId = this.value; renderNativeRouteHint(); saveState(); });
     $("#nativeOutputDevice").addEventListener("change", function () { state.settings.nativeOutputDeviceId = this.value; renderNativeRouteHint(); saveState(); });
-    $("#nativeDirectOutputDevice").addEventListener("change", function () {
-      state.settings.nativeDirectOutputDeviceId = this.value;
-      state.settings.nativeDirectEnabled = false;
-      saveState();
-      refreshDirectAudioStatus({ silent: true });
+    $("#nativeDirectOutputDevice").addEventListener("change", async function () {
+      var previous = state.settings.nativeDirectOutputDeviceId;
+      var next = this.value;
+      this.disabled = true;
+      try {
+        if (previous && previous !== next && (state.settings.nativeDirectEnabled || (nativeAudio.direct.status && nativeAudio.direct.status.configured))) {
+          var disabledProfile = profileForNative(engineClient.getProfileSync());
+          disabledProfile.dsp.enabled = false;
+          await invokeNative("native_direct_audio_apply", { profile: disabledProfile, outputDeviceId: previous });
+        }
+        state.settings.nativeDirectOutputDeviceId = next;
+        state.settings.nativeDirectEnabled = false;
+        saveState();
+        await refreshDirectAudioStatus({ silent: true });
+      } catch (error) {
+        this.value = previous;
+        setDirectAudioError("The previous output could not be bypassed. " + nativeErrorText(error));
+      } finally { this.disabled = false; }
     });
     $("#nativeBufferFrames").addEventListener("change", function () { state.settings.nativeBufferFrames = Number(this.value) || 256; saveState(); });
     $("#nativeAutoStartInput").addEventListener("change", function () {
@@ -3457,7 +3674,7 @@ import { createSessionPersistence } from "./session-persistence.js";
 
     document.addEventListener("keydown", function (event) {
       var target = event.target;
-      var typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
+      var typing = /INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY/.test(target.tagName) || target.isContentEditable || !!target.closest("dialog[open], [role='slider'], [role='button']");
       if (!typing && event.code === "Space" && !isTabCaptureActive() && !tabCapture.requesting) {
         event.preventDefault();
         if ($("#audioElement").paused) playAudio();
@@ -3478,6 +3695,9 @@ import { createSessionPersistence } from "./session-persistence.js";
     window.addEventListener("pagehide", function (event) {
       if (!persistenceSuppressed && sessionPersistence) sessionPersistence.flush();
       if (event.persisted) return;
+      releaseQueueUrls(state.queue);
+      artworkUrls.forEach(function (url) { URL.revokeObjectURL(url); });
+      artworkUrls.clear();
       if (tabCapture.stream) stopTabCapture({ silent: true, restoreLocal: false });
       clearTimeout(nativeAudio.pollTimer);
       clearTimeout(nativeAudio.profileTimer);

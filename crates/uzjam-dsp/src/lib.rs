@@ -328,7 +328,7 @@ pub fn coefficients(
     if !filter.frequency_hz.is_finite() {
         return Err(DspError::NonFiniteParameter("frequency_hz"));
     }
-    if filter.frequency_hz <= 0.0 || filter.frequency_hz >= sample_rate_hz * 0.5 {
+    if filter.frequency_hz <= 0.0 {
         return Err(DspError::InvalidFrequency {
             frequency_hz: filter.frequency_hz,
             sample_rate_hz,
@@ -346,7 +346,8 @@ pub fn coefficients(
         return Err(DspError::NonFiniteParameter("gain_db"));
     }
 
-    let w0 = 2.0 * PI * filter.frequency_hz / sample_rate_hz;
+    let w0 = 2.0 * PI * effective_filter_frequency_hz(filter.frequency_hz, sample_rate_hz)?
+        / sample_rate_hz;
     let cos_w0 = w0.cos();
     let sin_w0 = w0.sin();
     let alpha = if uses_q {
@@ -427,7 +428,29 @@ pub fn coefficients(
         ),
     };
 
-    Ok(normalize(b0, b1, b2, a0, a1, a2))
+    let result = normalize(b0, b1, b2, a0, a1, a2);
+    if ![result.b0, result.b1, result.b2, result.a1, result.a2]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return Err(DspError::NonFiniteParameter("biquad coefficients"));
+    }
+    Ok(result)
+}
+
+/// Preserve the requested profile while adapting its filters to this device.
+pub fn effective_filter_frequency_hz(
+    frequency_hz: f64,
+    sample_rate_hz: f64,
+) -> Result<f64, DspError> {
+    validate_sample_rate(sample_rate_hz)?;
+    if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+        return Err(DspError::InvalidFrequency {
+            frequency_hz,
+            sample_rate_hz,
+        });
+    }
+    Ok(frequency_hz.min(sample_rate_hz * 0.5 * 0.999))
 }
 
 pub fn filter_magnitude_db(
@@ -661,22 +684,10 @@ fn channel_frequency_response(
     let mut left = Vec::with_capacity(frequencies.len());
     let mut right = Vec::with_capacity(frequencies.len());
     let mut stereo = Vec::with_capacity(frequencies.len());
+    let prepared = prepare_response(profile, sample_rate_hz, smoothing_factor)?;
 
     for &frequency_hz in frequencies {
-        let left_db = channel_response_db(
-            profile,
-            sample_rate_hz,
-            frequency_hz,
-            ChannelMode::Left,
-            smoothing_factor,
-        )?;
-        let right_db = channel_response_db(
-            profile,
-            sample_rate_hz,
-            frequency_hz,
-            ChannelMode::Right,
-            smoothing_factor,
-        )?;
+        let [left_db, right_db] = prepared_response(&prepared, sample_rate_hz, frequency_hz);
         left.push(FrequencyResponsePoint {
             frequency_hz,
             magnitude_db: left_db,
@@ -698,6 +709,59 @@ fn channel_frequency_response(
     })
 }
 
+fn prepare_response(
+    profile: &UzjamProfile,
+    sample_rate_hz: f64,
+    factor: f64,
+) -> Result<Vec<(BiquadCoefficients, ChannelMode)>, DspError> {
+    if !profile.dsp.enabled {
+        return Ok(Vec::new());
+    }
+    profile
+        .filters
+        .iter()
+        .filter(|filter| filter.enabled)
+        .map(|filter| {
+            let mut effective = filter.clone();
+            if effective.gain_db > 0.0 {
+                effective.gain_db *= factor;
+            }
+            Ok((coefficients(&effective, sample_rate_hz)?, filter.channel))
+        })
+        .collect()
+}
+
+fn prepared_response(
+    prepared: &[(BiquadCoefficients, ChannelMode)],
+    sample_rate_hz: f64,
+    frequency_hz: f64,
+) -> [f64; 2] {
+    let omega = 2.0 * PI * frequency_hz / sample_rate_hz;
+    let c1 = omega.cos();
+    let s1 = -omega.sin();
+    let c2 = 2.0 * c1 * c1 - 1.0;
+    let s2 = 2.0 * c1 * s1;
+    let mut left = 0.0;
+    let mut right = 0.0;
+    for (c, channel) in prepared {
+        let nr = c.b0 + c.b1 * c1 + c.b2 * c2;
+        let ni = c.b1 * s1 + c.b2 * s2;
+        let dr = 1.0 + c.a1 * c1 + c.a2 * c2;
+        let di = c.a1 * s1 + c.a2 * s2;
+        let db = 10.0
+            * ((nr * nr + ni * ni).max(MIN_MAGNITUDE * MIN_MAGNITUDE)
+                / (dr * dr + di * di).max(MIN_MAGNITUDE * MIN_MAGNITUDE))
+            .log10();
+        if channel.applies_to_left() {
+            left += db;
+        }
+        if channel.applies_to_right() {
+            right += db;
+        }
+    }
+    [left, right]
+}
+
 fn channel_response_db(
     profile: &UzjamProfile,
     sample_rate_hz: f64,
@@ -710,40 +774,19 @@ fn channel_response_db(
         return Ok(0.0);
     }
 
-    if channel == ChannelMode::Stereo {
-        let left = channel_response_db(
-            profile,
-            sample_rate_hz,
+    if !frequency_hz.is_finite() || frequency_hz < 0.0 || frequency_hz > sample_rate_hz * 0.5 {
+        return Err(DspError::InvalidFrequency {
             frequency_hz,
-            ChannelMode::Left,
-            smoothing_factor,
-        )?;
-        let right = channel_response_db(
-            profile,
             sample_rate_hz,
-            frequency_hz,
-            ChannelMode::Right,
-            smoothing_factor,
-        )?;
-        return Ok((left + right) / 2.0);
+        });
     }
-
-    let mut response_db = 0.0;
-    for filter in profile.filters.iter().filter(|filter| filter.enabled) {
-        let applies = match channel {
-            ChannelMode::Left => filter.channel.applies_to_left(),
-            ChannelMode::Right => filter.channel.applies_to_right(),
-            ChannelMode::Stereo => unreachable!("stereo is handled before filter iteration"),
-        };
-        if applies {
-            let mut effective = filter.clone();
-            if effective.gain_db > 0.0 {
-                effective.gain_db *= smoothing_factor;
-            }
-            response_db += filter_magnitude_db(&effective, sample_rate_hz, frequency_hz)?;
-        }
-    }
-    Ok(response_db)
+    let prepared = prepare_response(profile, sample_rate_hz, smoothing_factor)?;
+    let [left, right] = prepared_response(&prepared, sample_rate_hz, frequency_hz);
+    Ok(match channel {
+        ChannelMode::Left => left,
+        ChannelMode::Right => right,
+        ChannelMode::Stereo => (left + right) / 2.0,
+    })
 }
 
 fn max_eq_gain_with_factor(
@@ -757,17 +800,47 @@ fn max_eq_gain_with_factor(
         return Ok(0.0);
     }
 
-    let mut maximum_gain_db: f64 = 0.0;
-    for frequency_hz in headroom_frequency_grid(profile, sample_rate_hz, points.max(64)) {
-        for channel in [ChannelMode::Left, ChannelMode::Right] {
-            maximum_gain_db = maximum_gain_db.max(channel_response_db(
-                profile,
-                sample_rate_hz,
-                frequency_hz,
-                channel,
-                smoothing_factor,
-            )?);
+    let prepared = prepare_response(profile, sample_rate_hz, smoothing_factor)?;
+    let frequencies =
+        headroom_frequency_grid(profile, sample_rate_hz, points.max(HEADROOM_SCAN_POINTS));
+    let at = |frequency| {
+        let [left, right] = prepared_response(&prepared, sample_rate_hz, frequency);
+        left.max(right)
+    };
+    let values: Vec<f64> = frequencies.iter().map(|&frequency| at(frequency)).collect();
+    let mut maximum_gain_db: f64 = values.iter().copied().fold(0.0, f64::max);
+    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+    for i in 1..values.len() - 1 {
+        if values[i] <= 1e-8
+            || values[i] < values[i - 1]
+            || values[i] < values[i + 1]
+            || ((values[i] - values[i - 1]).abs() < 1e-9
+                && (values[i] - values[i + 1]).abs() < 1e-9)
+        {
+            continue;
         }
+        let mut low = frequencies[i - 1];
+        let mut high = frequencies[i + 1];
+        let mut a = high - ratio * (high - low);
+        let mut b = low + ratio * (high - low);
+        let mut av = at(a);
+        let mut bv = at(b);
+        for _ in 0..20 {
+            if av > bv {
+                high = b;
+                b = a;
+                bv = av;
+                a = high - ratio * (high - low);
+                av = at(a);
+            } else {
+                low = a;
+                a = b;
+                av = bv;
+                b = low + ratio * (high - low);
+                bv = at(b);
+            }
+        }
+        maximum_gain_db = maximum_gain_db.max(av).max(bv);
     }
     Ok(maximum_gain_db)
 }
@@ -841,22 +914,75 @@ fn reported_effective_filters(
 }
 
 fn headroom_frequency_grid(profile: &UzjamProfile, sample_rate_hz: f64, points: usize) -> Vec<f64> {
-    let mut frequencies = frequency_grid(sample_rate_hz, points);
-    let minimum_frequency = frequencies[0];
-    let maximum_frequency = frequencies[frequencies.len() - 1];
-    frequencies.extend(
-        profile
-            .filters
-            .iter()
-            .filter(|filter| filter.enabled)
-            .map(|filter| filter.frequency_hz)
-            .filter(|frequency_hz| {
-                *frequency_hz >= minimum_frequency && *frequency_hz <= maximum_frequency
-            }),
-    );
+    let nyquist = sample_rate_hz / 2.0;
+    let minimum = 0.01_f64.min(nyquist * 1e-6);
+    let count = points.max(HEADROOM_SCAN_POINTS);
+    let mut frequencies = vec![0.0, nyquist];
+    for i in 0..count {
+        frequencies.push(minimum * (nyquist / minimum).powf(i as f64 / (count - 1) as f64));
+    }
+    for i in 1..256 {
+        frequencies.push(nyquist * i as f64 / 256.0);
+    }
+    for filter in profile.filters.iter().filter(|filter| filter.enabled) {
+        if let Ok(frequency) = effective_filter_frequency_hz(filter.frequency_hz, sample_rate_hz) {
+            frequencies.push(frequency);
+            let width = (frequency / filter.q.max(1.0)).max(sample_rate_hz * 1e-12);
+            for offset in [-4.0, -2.0, -1.0, -0.5, -0.25, 0.25, 0.5, 1.0, 2.0, 4.0] {
+                let candidate = frequency + width * offset;
+                if candidate > 0.0 && candidate < nyquist {
+                    frequencies.push(candidate);
+                }
+            }
+            if let Ok(c) = coefficients(filter, sample_rate_hz) {
+                frequencies.extend(biquad_extrema(c, sample_rate_hz));
+            }
+        }
+    }
     frequencies.sort_by(f64::total_cmp);
     frequencies.dedup();
     frequencies
+}
+
+fn biquad_extrema(c: BiquadCoefficients, sample_rate_hz: f64) -> Vec<f64> {
+    let a = 4.0 * c.b0 * c.b2;
+    let b = 2.0 * c.b1 * (c.b0 + c.b2);
+    let n = (c.b0 - c.b2).powi(2) + c.b1.powi(2);
+    let d = 4.0 * c.a2;
+    let e = 2.0 * c.a1 * (1.0 + c.a2);
+    let f = (1.0 - c.a2).powi(2) + c.a1.powi(2);
+    let qa = a * e - b * d;
+    let qb = 2.0 * (a * f - n * d);
+    let qc = b * f - n * e;
+    let roots = if qa.abs() < 1e-24 {
+        if qb.abs() < 1e-24 {
+            Vec::new()
+        } else {
+            vec![-qc / qb]
+        }
+    } else {
+        let discriminant = qb * qb - 4.0 * qa * qc;
+        if discriminant < 0.0 {
+            return Vec::new();
+        }
+        let q = -0.5
+            * (qb
+                + if qb >= 0.0 {
+                    discriminant.sqrt()
+                } else {
+                    -discriminant.sqrt()
+                });
+        if q == 0.0 {
+            vec![-qb / (2.0 * qa)]
+        } else {
+            vec![q / qa, qc / q]
+        }
+    };
+    roots
+        .into_iter()
+        .filter(|x| x.is_finite() && *x > -1.0 && *x < 1.0)
+        .map(|x| x.acos() * sample_rate_hz / (2.0 * PI))
+        .collect()
 }
 
 fn frequency_grid(sample_rate_hz: f64, points: usize) -> Vec<f64> {
@@ -1190,5 +1316,44 @@ mod tests {
         let mut unlimited = StereoEqProcessor::from_profile(&bypass_profile, 48_000.0).unwrap();
         assert_eq!(unlimited.latency_frames(), 0);
         assert_eq!(unlimited.process_stereo_frame(0.25, -0.5), (0.25, -0.5));
+    }
+
+    #[test]
+    fn headroom_scans_shelves_at_dc_and_nyquist() {
+        for (kind, frequency, edge) in [
+            (FilterKind::LowShelf, 20.0, 0.0),
+            (FilterKind::HighShelf, 20_000.0, 24_000.0),
+        ] {
+            let p = profile(vec![filter(kind, frequency, 18.0, 0.707)]);
+            let analysis = analyze_headroom(&p, 48_000.0, 64).unwrap();
+            assert_close(analysis.maximum_eq_gain_db, 18.0, 1e-6);
+            assert!(
+                profile_response_db(&p, 48_000.0, edge, ChannelMode::Left, true).unwrap()
+                    <= -0.29999
+            );
+        }
+    }
+
+    #[test]
+    fn headroom_refines_narrow_resonance_and_device_frequency_adapts() {
+        let p = profile(vec![filter(FilterKind::LowPass, 19_000.0, 0.0, 40.0)]);
+        let analysis = analyze_headroom(&p, 48_000.0, 64).unwrap();
+        let mut scanned = 0.0_f64;
+        for frequency in 0..=24_000 {
+            scanned = scanned
+                .max(filter_magnitude_db(&p.filters[0], 48_000.0, frequency as f64).unwrap());
+        }
+        assert!(analysis.maximum_eq_gain_db >= scanned - 0.001);
+        let high = filter(FilterKind::Peak, 40_000.0, 6.0, 1.0);
+        assert_eq!(
+            effective_filter_frequency_hz(40_000.0, 32_000.0).unwrap(),
+            15_984.0
+        );
+        assert_close(
+            filter_magnitude_db(&high, 32_000.0, 15_984.0).unwrap(),
+            6.0,
+            1e-6,
+        );
+        assert_eq!(high.frequency_hz, 40_000.0);
     }
 }

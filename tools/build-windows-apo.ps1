@@ -6,11 +6,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$vsRoot = "C:\Program Files\Microsoft Visual Studio\18\Community"
+$vsRoot = $env:VSINSTALLDIR
+if (-not $vsRoot -or -not (Test-Path -LiteralPath (Join-Path $vsRoot "VC\Tools\MSVC"))) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path -LiteralPath $vswhere) {
+        $vsRoot = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -ne 0) { $vsRoot = $null }
+    }
+}
+if (-not $vsRoot -or -not (Test-Path -LiteralPath (Join-Path $vsRoot "VC\Tools\MSVC"))) {
+    throw "Visual Studio C++ x64 build tools were not found. Install the Desktop development with C++ workload or set VSINSTALLDIR."
+}
 $msvcRoot = Get-ChildItem -LiteralPath (Join-Path $vsRoot "VC\Tools\MSVC") -Directory |
     Sort-Object Name -Descending |
     Select-Object -First 1
-$sdkRoot = "C:\Program Files (x86)\Windows Kits\10"
+$sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10"
 $sdkVersion = Get-ChildItem -LiteralPath (Join-Path $sdkRoot "Include") -Directory |
     Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "um\audioengineextensionapo.h") } |
     Sort-Object Name -Descending |
@@ -31,8 +41,10 @@ New-Item -ItemType Directory -Path $objectRoot -Force | Out-Null
 
 Push-Location $repoRoot
 try {
-    cargo test -p uzjam-apo-ffi
-    if ($LASTEXITCODE -ne 0) { throw "Rust APO bridge tests failed." }
+    if (-not $SkipTests) {
+        cargo test -p uzjam-apo-ffi
+        if ($LASTEXITCODE -ne 0) { throw "Rust APO bridge tests failed." }
+    }
     cargo build -p uzjam-apo-ffi --release
     if ($LASTEXITCODE -ne 0) { throw "Rust APO bridge release build failed." }
 

@@ -4,6 +4,7 @@ export {
   biquadCoefficients,
   coefficientMagnitudeDb,
   filterMagnitudeDb,
+  effectiveFilterFrequencyHz,
   type BiquadCoefficients,
 } from "./dsp.js";
 export {

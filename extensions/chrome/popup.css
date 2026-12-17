@@ -38,3 +38,31 @@ button:disabled { cursor: default; opacity: .48; }
 .tab-item button:hover { background: #7655eb; color: white; }
 .audible { display: inline-block; width: 5px; height: 5px; margin-right: 6px; border-radius: 50%; background: #8fefb2; vertical-align: 2px; }
 .empty { margin: 20px 0; color: #7d7786; text-align: center; }
+.source-guidance { margin: 15px 2px 10px; color: #bcb5cc; font-size: 12px; line-height: 1.5; }
+.status-panel span { white-space: normal; overflow: visible; }
+button:focus-visible { outline: 2px solid #b6a4ff; outline-offset: 3px; }
+.tab-item button, .quiet { min-height: 36px; }
+@media (forced-colors: active) {
+  button, input, .tab-item, .pairing-panel, .status-panel { border: 1px solid ButtonText; }
+}
+
+/* Match UZjam's default daylight workspace. */
+:root { color-scheme: light; background: #f5f4fa; color: #252234; font-family: "Segoe UI Variable Text", "Aptos", ui-sans-serif, system-ui, sans-serif; }
+body { background: radial-gradient(circle at 85% -5%, #6545ee12, transparent 38%), #f8f8fc; }
+header { border-color: #2b214317; }
+header span, .pairing-panel p, .status-panel span, .source-guidance { color: #696276; font-size: 12px; }
+.brand-mark { color: #fff; }
+.pairing-panel, .status-panel { border-color: #2b21431a; background: #fff; }
+.pairing-panel label { color: #61586e; }
+input { height: 40px; border-color: #2b214329; background: #faf9fd; color: #252234; }
+.primary { color: #fff; }
+.quiet { background: #6545ee0d; color: #55486d; }
+.tabs-heading { color: #6a607b; font-size: 11px; }
+.text-button { color: #6545ee; }
+.tab-item { border-color: #2b21431a; background: #fff; }
+.tab-item:hover { background: #6545ee08; }
+.tab-copy span { color: #746c82; font-size: 11px; }
+.tab-item button { height: 38px; background: #6545ee0d; color: #564580; }
+.tab-item button:hover { color: #fff; }
+.empty { color: #746c82; }
+.source-guidance { line-height: 1.55; }

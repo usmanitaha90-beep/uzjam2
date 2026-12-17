@@ -31,6 +31,15 @@ function validateSampleRate(sampleRateHz: number): void {
   }
 }
 
+/** The same adaptation must be used by analysis and the realtime backend. */
+export function effectiveFilterFrequencyHz(frequencyHz: number, sampleRateHz: number): number {
+  validateSampleRate(sampleRateHz);
+  if (!Number.isFinite(frequencyHz) || frequencyHz <= 0) {
+    throw new RangeError("filter frequencyHz must be finite and greater than zero");
+  }
+  return Math.min(frequencyHz, sampleRateHz * 0.5 * 0.999);
+}
+
 function normalized(
   b0: number,
   b1: number,
@@ -52,15 +61,7 @@ export function biquadCoefficients(
   gainDb = filter.gainDb,
 ): BiquadCoefficients {
   validateSampleRate(sampleRateHz);
-  if (
-    !Number.isFinite(filter.frequencyHz) ||
-    filter.frequencyHz <= 0 ||
-    filter.frequencyHz >= sampleRateHz / 2
-  ) {
-    throw new RangeError(
-      `filter ${filter.id} frequencyHz must be between 0 and the Nyquist frequency`,
-    );
-  }
+  const frequencyHz = effectiveFilterFrequencyHz(filter.frequencyHz, sampleRateHz);
   if (!Number.isFinite(filter.q) || filter.q <= 0) {
     throw new RangeError(`filter ${filter.id} q must be finite and greater than zero`);
   }
@@ -68,7 +69,7 @@ export function biquadCoefficients(
     throw new RangeError(`filter ${filter.id} gainDb must be finite`);
   }
 
-  const w0 = (2 * Math.PI * filter.frequencyHz) / sampleRateHz;
+  const w0 = (2 * Math.PI * frequencyHz) / sampleRateHz;
   const cosine = Math.cos(w0);
   const sine = Math.sin(w0);
   const qAlpha = sine / (2 * filter.q);
@@ -205,6 +206,64 @@ interface PreparedFilter {
   coefficients: BiquadCoefficients;
 }
 
+interface FrequencyKernel {
+  frequencyHz: number;
+  c1: number;
+  s1: number;
+  c2: number;
+  s2: number;
+}
+
+function frequencyKernel(frequencyHz: number, sampleRateHz: number): FrequencyKernel {
+  const omega = 2 * Math.PI * frequencyHz / sampleRateHz;
+  const c1 = Math.cos(omega);
+  const s1 = -Math.sin(omega);
+  return { frequencyHz, c1, s1, c2: 2 * c1 * c1 - 1, s2: 2 * c1 * s1 };
+}
+
+function kernelMagnitudeDb(c: BiquadCoefficients, k: FrequencyKernel): number {
+  const nr = c.b0 + c.b1 * k.c1 + c.b2 * k.c2;
+  const ni = c.b1 * k.s1 + c.b2 * k.s2;
+  const dr = 1 + c.a1 * k.c1 + c.a2 * k.c2;
+  const di = c.a1 * k.s1 + c.a2 * k.s2;
+  return 10 * Math.log10(Math.max(MIN_MAGNITUDE ** 2, nr * nr + ni * ni) /
+    Math.max(MIN_MAGNITUDE ** 2, dr * dr + di * di));
+}
+
+function physicalResponse(filters: readonly PreparedFilter[], kernel: FrequencyKernel): [number, number] {
+  let left = 0;
+  let right = 0;
+  for (const prepared of filters) {
+    const db = kernelMagnitudeDb(prepared.coefficients, kernel);
+    if (prepared.filter.channel !== "right") left += db;
+    if (prepared.filter.channel !== "left") right += db;
+  }
+  return [left, right];
+}
+
+/** Positive frequency extrema of one biquad, including narrow pass resonances. */
+function filterExtrema(c: BiquadCoefficients, sampleRateHz: number): number[] {
+  const a = 4 * c.b0 * c.b2;
+  const b = 2 * c.b1 * (c.b0 + c.b2);
+  const n = (c.b0 - c.b2) ** 2 + c.b1 ** 2;
+  const d = 4 * c.a2;
+  const e = 2 * c.a1 * (1 + c.a2);
+  const f = (1 - c.a2) ** 2 + c.a1 ** 2;
+  const qa = a * e - b * d;
+  const qb = 2 * (a * f - n * d);
+  const qc = b * f - n * e;
+  let roots: number[];
+  if (Math.abs(qa) < 1e-24) roots = Math.abs(qb) < 1e-24 ? [] : [-qc / qb];
+  else {
+    const discriminant = qb * qb - 4 * qa * qc;
+    if (discriminant < 0) return [];
+    const q = -0.5 * (qb + (qb >= 0 ? 1 : -1) * Math.sqrt(discriminant));
+    roots = q === 0 ? [-qb / (2 * qa)] : [q / qa, qc / q];
+  }
+  return roots.filter((x) => Number.isFinite(x) && x > -1 && x < 1)
+    .map((x) => Math.acos(x) * sampleRateHz / (2 * Math.PI));
+}
+
 function prepareFilters(
   filters: readonly EqFilter[],
   sampleRateHz: number,
@@ -240,8 +299,13 @@ function responses(
   smoothingFactor: number,
 ): ChannelFrequencyResponse {
   const prepared = prepareFilters(filters, sampleRateHz, smoothingFactor);
-  const left = channelSeries(prepared, frequencies, "left", sampleRateHz);
-  const right = channelSeries(prepared, frequencies, "right", sampleRateHz);
+  const left: FrequencyResponsePoint[] = [];
+  const right: FrequencyResponsePoint[] = [];
+  for (const frequencyHz of frequencies) {
+    const [leftDb, rightDb] = physicalResponse(prepared, frequencyKernel(frequencyHz, sampleRateHz));
+    left.push({ frequencyHz, magnitudeDb: leftDb });
+    right.push({ frequencyHz, magnitudeDb: rightDb });
+  }
   const stereo = left.map((point, index) => ({
     frequencyHz: point.frequencyHz,
     magnitudeDb: (point.magnitudeDb + right[index]!.magnitudeDb) / 2,
@@ -261,17 +325,70 @@ function headroomFrequencies(
   sampleRateHz: number,
   requestedPointCount: number,
 ): number[] {
-  const frequencies = logFrequencyGrid(
-    sampleRateHz,
-    Math.max(HEADROOM_SCAN_POINTS, requestedPointCount),
-  );
-  const maximumFrequency = frequencies[frequencies.length - 1]!;
+  const nyquist = sampleRateHz / 2;
+  const minimum = Math.min(0.01, nyquist * 1e-6);
+  const count = Math.max(HEADROOM_SCAN_POINTS, requestedPointCount);
+  // Safety scans the complete digital bandwidth. The audible display grid is
+  // intentionally separate: shelves may keep rising above its last point.
+  const frequencies = [0, nyquist];
+  for (let i = 0; i < count; i += 1) {
+    frequencies.push(minimum * (nyquist / minimum) ** (i / (count - 1)));
+  }
+  for (let i = 1; i < 256; i += 1) frequencies.push(nyquist * i / 256);
   for (const filter of activeFilters) {
-    if (filter.frequencyHz >= MIN_FREQUENCY_HZ && filter.frequencyHz <= maximumFrequency) {
-      frequencies.push(filter.frequencyHz);
+    const frequencyHz = effectiveFilterFrequencyHz(filter.frequencyHz, sampleRateHz);
+    frequencies.push(frequencyHz, ...filterExtrema(biquadCoefficients(filter, sampleRateHz), sampleRateHz));
+    const width = Math.max(sampleRateHz * 1e-12, frequencyHz / Math.max(1, filter.q));
+    for (const offset of [-4, -2, -1, -0.5, -0.25, 0.25, 0.5, 1, 2, 4]) {
+      const candidate = frequencyHz + width * offset;
+      if (candidate > 0 && candidate < nyquist) frequencies.push(candidate);
     }
   }
   return [...new Set(frequencies)].sort((a, b) => a - b);
+}
+
+function createPeakEvaluator(filters: readonly EqFilter[], frequencies: readonly number[], sampleRateHz: number): (factor: number) => number {
+  const kernels = frequencies.map((frequency) => frequencyKernel(frequency, sampleRateHz));
+  const variable = filters.filter((filter) => filter.gainDb > 0 &&
+    (filter.kind === "peak" || filter.kind === "lowShelf" || filter.kind === "highShelf"));
+  const variableIds = new Set(variable.map((filter) => filter.id));
+  const fixed = prepareFilters(filters.filter((filter) => !variableIds.has(filter.id)), sampleRateHz, 1);
+  const fixedResponses = kernels.map((kernel) => physicalResponse(fixed, kernel));
+  return (factor) => {
+    const prepared = prepareFilters(variable, sampleRateHz, factor);
+    const allPrepared = fixed.concat(prepared);
+    const values = new Float64Array(kernels.length);
+    let peak = 0;
+    for (let i = 0; i < kernels.length; i += 1) {
+      const [left, right] = physicalResponse(prepared, kernels[i]!);
+      const fixedValue = fixedResponses[i]!;
+      values[i] = Math.max(left + fixedValue[0], right + fixedValue[1]);
+      peak = Math.max(peak, values[i]!);
+    }
+    // Cascaded peaks can sit between individual centers/extrema. Refine each
+    // bracketed maximum rather than relying on the density of a fixed grid.
+    const at = (frequency: number): number => {
+      const [left, right] = physicalResponse(allPrepared, frequencyKernel(frequency, sampleRateHz));
+      return Math.max(left, right);
+    };
+    const ratio = (Math.sqrt(5) - 1) / 2;
+    for (let i = 1; i < values.length - 1; i += 1) {
+      if (values[i]! <= 1e-8 || values[i]! < values[i - 1]! || values[i]! < values[i + 1]! ||
+        (Math.abs(values[i]! - values[i - 1]!) < 1e-9 && Math.abs(values[i]! - values[i + 1]!) < 1e-9)) continue;
+      let low = frequencies[i - 1]!;
+      let high = frequencies[i + 1]!;
+      let a = high - ratio * (high - low);
+      let b = low + ratio * (high - low);
+      let av = at(a);
+      let bv = at(b);
+      for (let step = 0; step < 20; step += 1) {
+        if (av > bv) { high = b; b = a; bv = av; a = high - ratio * (high - low); av = at(a); }
+        else { low = a; a = b; av = bv; b = low + ratio * (high - low); bv = at(b); }
+      }
+      peak = Math.max(peak, av, bv);
+    }
+    return peak;
+  };
 }
 
 function pointCount(request: EngineAnalysisRequest): number {
@@ -304,9 +421,7 @@ function flatResponse(frequencies: readonly number[]): ChannelFrequencyResponse 
 }
 
 function smoothingFactor(
-  filters: readonly EqFilter[],
-  frequencies: readonly number[],
-  sampleRateHz: number,
+  evaluatePeak: (factor: number) => number,
   preampDb: number,
   targetCurvePeakDb: number,
   requestedCurvePeakDb: number,
@@ -316,7 +431,7 @@ function smoothingFactor(
   let high = 1;
   for (let iteration = 0; iteration < SMOOTHING_ITERATIONS; iteration += 1) {
     const middle = (low + high) / 2;
-    const peak = Math.max(0, responsePeak(responses(filters, frequencies, sampleRateHz, middle)) + preampDb);
+    const peak = Math.max(0, evaluatePeak(middle) + preampDb);
     if (peak > targetCurvePeakDb) high = middle;
     else low = middle;
   }
@@ -362,8 +477,8 @@ export function analyzeProfile(
   }
 
   const scanFrequencies = headroomFrequencies(selectedFilters, request.sampleRateHz, count);
-  const requestedScan = responses(selectedFilters, scanFrequencies, request.sampleRateHz, 1);
-  const maximumEqGainDb = responsePeak(requestedScan);
+  const evaluatePeak = createPeakEvaluator(selectedFilters, scanFrequencies, request.sampleRateHz);
+  const maximumEqGainDb = evaluatePeak(1);
   const requestedCurvePeakDb = Math.max(0, maximumEqGainDb + profile.dsp.preampDb);
   const requiredHeadroomDb = Math.max(
     0,
@@ -388,22 +503,16 @@ export function analyzeProfile(
   let scale = 1;
   if (!protectionOff && profile.dsp.clippingPolicy === "smooth") {
     scale = smoothingFactor(
-      selectedFilters,
-      scanFrequencies,
-      request.sampleRateHz,
+      evaluatePeak,
       profile.dsp.preampDb,
       Math.max(0, appliedHeadroomDb - profile.dsp.safetyMarginDb),
       requestedCurvePeakDb,
     );
   }
 
-  const effectiveScan =
-    scale === 1
-      ? requestedScan
-      : responses(selectedFilters, scanFrequencies, request.sampleRateHz, scale);
   const effectiveCurvePeakDb = Math.max(
     0,
-    responsePeak(effectiveScan) + profile.dsp.preampDb,
+    (scale === 1 ? maximumEqGainDb : evaluatePeak(scale)) + profile.dsp.preampDb,
   );
   const remainingMarginDb = appliedHeadroomDb - effectiveCurvePeakDb;
   const effectivePreampDb = profile.dsp.preampDb - appliedHeadroomDb;

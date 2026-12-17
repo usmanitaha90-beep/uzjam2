@@ -5,6 +5,7 @@ import type { EqFilter, UzjamProfile } from "../../uzjam-contract/src/index.js";
 import {
   BrowserUzjamEngineClient,
   filterMagnitudeDb,
+  effectiveFilterFrequencyHz,
   UzjamProfileValidationError,
 } from "../src/index.js";
 
@@ -213,4 +214,50 @@ test("implements mutation, response, and capability methods", async () => {
   assert.equal(requested.length, 17);
   assert.equal((await client.getCapabilities()).appSpecificEq, "supported");
   assert.equal((await client.removeFilter("one")).filters.length, 0);
+});
+
+test("headroom covers both shelf asymptotes outside the audible display", () => {
+  for (const [kind, frequencyHz, edge] of [
+    ["lowShelf", 20, 0], ["highShelf", 20000, 24000],
+  ] as const) {
+    const input = profile([{ ...peak("edge", 18, frequencyHz), kind }]);
+    const analysis = new BrowserUzjamEngineClient(input).analyzeSync({ sampleRateHz: 48000, pointCount: 19 });
+    closeTo(analysis.headroom.maximumEqGainDb, 18, 1e-6);
+    const net = filterMagnitudeDb(input.filters[0]!, 48000, edge) + analysis.headroom.effectivePreampDb;
+    assert.ok(net <= -0.29999, `uncovered shelf edge: ${net}`);
+  }
+});
+
+test("full-band scan captures narrow resonances and cascade maxima between band centers", () => {
+  const input = profile([
+    { ...peak("lp", 0, 19000), kind: "lowPass", q: 40 },
+    peak("a", 10, 7000), peak("b", 7, 7900),
+  ]);
+  const analysis = new BrowserUzjamEngineClient(input).analyzeSync({ sampleRateHz: 48000, pointCount: 13 });
+  let measured = 0;
+  for (let i = 0; i <= 24000; i += 1) {
+    const response = input.filters.reduce((sum, filter) => sum + filterMagnitudeDb(filter, 48000, i), 0);
+    measured = Math.max(measured, response);
+  }
+  assert.ok(analysis.headroom.maximumEqGainDb >= measured - 0.001);
+  assert.ok(analysis.headroom.maximumEqGainDb < measured + 0.05);
+});
+
+test("device-rate adaptation is deterministic without changing the canonical frequency", () => {
+  const input = profile([peak("ultrasonic", 6, 40000)]);
+  const client = new BrowserUzjamEngineClient(input);
+  assert.equal(effectiveFilterFrequencyHz(40000, 32000), 15984);
+  assert.ok(client.analyzeSync({ sampleRateHz: 32000 }).requestedResponse.left.every((point) => Number.isFinite(point.magnitudeDb)));
+  assert.equal(client.getProfileSync().filters[0]!.frequencyHz, 40000);
+  closeTo(filterMagnitudeDb(input.filters[0]!, 32000, 15984), 6, 1e-6);
+});
+
+test("analysis cache ignores metadata but owns its result and invalidates changed DSP", () => {
+  const client = new BrowserUzjamEngineClient(profile([peak("one", 6)]));
+  const first = client.analyzeSync({ sampleRateHz: 48000 });
+  first.headroom.maximumEqGainDb = 999;
+  first.requestedResponse.left[0]!.magnitudeDb = 999;
+  assert.ok(client.analyzeSync({ sampleRateHz: 48000 }).headroom.maximumEqGainDb < 7);
+  client.updateFilterSync(peak("one", 9));
+  closeTo(client.analyzeSync({ sampleRateHz: 48000 }).headroom.maximumEqGainDb, 9, 1e-6);
 });

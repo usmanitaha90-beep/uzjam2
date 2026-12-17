@@ -1,4 +1,32 @@
+import { validateAndCloneProfile } from "@uzjam/engine-client";
+
 export const APP_STATE_SCHEMA_VERSION = 6;
+
+export function validateStoredState(state) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new TypeError("Invalid application settings.");
+  if (Number(state.schemaVersion) > APP_STATE_SCHEMA_VERSION) throw new TypeError("This backup was created by a newer UZjam build.");
+  if (state.uzjamProfile != null) validateAndCloneProfile(state.uzjamProfile);
+  if (state.profiles != null) {
+    if (!Array.isArray(state.profiles)) throw new TypeError("Invalid saved profiles.");
+    state.profiles.forEach(function (profile) {
+      if (!profile || typeof profile !== "object" || typeof profile.name !== "string") throw new TypeError("Invalid saved profile.");
+      if (profile.uzjamProfile != null) validateAndCloneProfile(profile.uzjamProfile);
+    });
+  }
+  [state.bands, state.toneBands].concat(Object.values(state.bandBanks || {})).forEach(function (bands) {
+    if (bands == null) return;
+    if (!Array.isArray(bands)) throw new TypeError("Invalid EQ bank.");
+    bands.forEach(function (band) {
+      if (!band || typeof band.id !== "string" || !Number.isFinite(band.frequency) || band.frequency <= 0 || !Number.isFinite(band.gain) || !Number.isFinite(band.q) || band.q <= 0) throw new TypeError("Invalid EQ band.");
+    });
+  });
+  [state.library, state.queue].forEach(function (items) {
+    if (items == null) return;
+    if (!Array.isArray(items) || items.some(function (item) { return !item || typeof item.id !== "string" || typeof item.title !== "string"; })) throw new TypeError("Invalid music library or queue.");
+  });
+  if (state.settings != null && (typeof state.settings !== "object" || Array.isArray(state.settings))) throw new TypeError("Invalid preferences.");
+  return state;
+}
 
 export const STORAGE_KEYS = Object.freeze({
   primary: "uzjam-v2-state",
@@ -10,7 +38,7 @@ function parseObject(raw) {
   if (typeof raw !== "string" || raw.length === 0) return null;
   try {
     var value = JSON.parse(raw);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    return value && typeof value === "object" && !Array.isArray(value) ? validateStoredState(value) : null;
   } catch (error) {
     return null;
   }
@@ -78,6 +106,7 @@ export function loadPersistedState(storage, keys = STORAGE_KEYS) {
  */
 export function savePersistedState(storage, state, keys = STORAGE_KEYS) {
   if (!storage) throw new Error("Persistent storage is unavailable.");
+  validateStoredState(state);
   var serialized = JSON.stringify(state);
   var previousRaw = read(storage, keys.primary);
   var previous = parseObject(previousRaw);
@@ -126,5 +155,5 @@ export function readSettingsBackup(value) {
   if (stateVersion > APP_STATE_SCHEMA_VERSION) {
     throw new Error("This backup was created by a newer UZjam build.");
   }
-  return state;
+  return validateStoredState(state);
 }

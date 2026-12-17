@@ -1,9 +1,11 @@
 use crate::audio_host::AudioHost;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(windows)]
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,12 +13,53 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
 use tungstenite::handshake::server::{ErrorResponse, Request, Response};
 #[cfg(windows)]
-use tungstenite::{accept_hdr, Error as WebSocketError, Message};
+use tungstenite::{
+    accept_hdr_with_config, protocol::WebSocketConfig, Error as WebSocketError, Message,
+};
 
 pub const BRIDGE_PROTOCOL: u16 = 1;
 const FIRST_BRIDGE_PORT: u16 = 39_847;
 const LAST_BRIDGE_PORT: u16 = 39_857;
 const MAX_PCM_BYTES: usize = 1_048_576;
+#[cfg(windows)]
+const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(2);
+
+#[cfg(windows)]
+struct HandshakeDeadline {
+    finished: mpsc::Sender<()>,
+    worker: Option<JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl HandshakeDeadline {
+    fn start(stream: &TcpStream) -> std::io::Result<Self> {
+        stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+        stream.set_write_timeout(Some(Duration::from_millis(250)))?;
+        let socket = stream.try_clone()?;
+        let (finished, receiver) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("uzjam-bridge-deadline".into())
+            .spawn(move || {
+                if receiver.recv_timeout(HANDSHAKE_DEADLINE).is_err() {
+                    let _ = socket.shutdown(Shutdown::Both);
+                }
+            })?;
+        Ok(Self {
+            finished,
+            worker: Some(worker),
+        })
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HandshakeDeadline {
+    fn drop(&mut self) {
+        let _ = self.finished.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -268,26 +311,39 @@ fn handle_connection(
     stop_generation: &AtomicU64,
     shutdown: &AtomicBool,
 ) {
-    let websocket = accept_hdr(stream, |request: &Request, response: Response| {
-        let valid_origin = request
-            .headers()
-            .get("origin")
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|origin| origin.starts_with("chrome-extension://"));
-        let valid_path = request.uri().path() == "/uzjam-tab-audio";
-        if valid_origin && valid_path {
-            Ok(response)
-        } else {
-            let rejection = http_rejection("UZjam accepts its Chrome extension only.");
-            Err(rejection)
-        }
-    });
+    let connection_generation = stop_generation.load(Ordering::Acquire);
+    let Ok(deadline) = HandshakeDeadline::start(&stream) else {
+        return;
+    };
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(MAX_PCM_BYTES))
+        .max_frame_size(Some(MAX_PCM_BYTES))
+        .write_buffer_size(0)
+        .max_write_buffer_size(64 * 1024);
+    let websocket = accept_hdr_with_config(
+        stream,
+        |request: &Request, response: Response| {
+            let valid_origin = request
+                .headers()
+                .get("origin")
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|origin| origin.starts_with("chrome-extension://"));
+            let valid_path = request.uri().path() == "/uzjam-tab-audio";
+            if valid_origin && valid_path {
+                Ok(response)
+            } else {
+                let rejection = http_rejection("UZjam accepts its Chrome extension only.");
+                Err(rejection)
+            }
+        },
+        Some(config),
+    );
     let Ok(mut websocket) = websocket else {
         return;
     };
     let _ = websocket
         .get_mut()
-        .set_read_timeout(Some(Duration::from_secs(5)));
+        .set_read_timeout(Some(Duration::from_secs(1)));
     let hello = match websocket.read() {
         Ok(Message::Text(text)) => serde_json::from_str::<ClientHello>(&text).ok(),
         _ => None,
@@ -308,6 +364,13 @@ fn handle_connection(
         let _ = websocket.send(Message::Text(
             r#"{"type":"error","message":"Pairing code or audio format was rejected."}"#.into(),
         ));
+        return;
+    }
+    drop(deadline);
+    if shutdown.load(Ordering::Acquire)
+        || stop_generation.load(Ordering::Acquire) != connection_generation
+    {
+        let _ = websocket.close(None);
         return;
     }
     let _ = websocket
@@ -331,7 +394,7 @@ fn handle_connection(
     let _ = websocket.send(Message::Text(
         format!(r#"{{"type":"ready","protocol":{BRIDGE_PROTOCOL}}}"#).into(),
     ));
-    let connection_generation = stop_generation.load(Ordering::Acquire);
+    let mut waiting_for_route = false;
 
     while !shutdown.load(Ordering::Acquire) {
         if stop_generation.load(Ordering::Acquire) != connection_generation {
@@ -343,7 +406,13 @@ fn handle_connection(
         }
         match websocket.read() {
             Ok(Message::Binary(bytes)) => {
-                if bytes.is_empty() || bytes.len() > MAX_PCM_BYTES || bytes.len() % 4 != 0 {
+                let max_packet_bytes =
+                    (hello.sample_rate_hz as usize * hello.channels as usize * 4 / 10)
+                        .min(MAX_PCM_BYTES);
+                if bytes.is_empty()
+                    || bytes.len() > max_packet_bytes
+                    || !bytes.len().is_multiple_of(hello.channels as usize * 4)
+                {
                     let _ = websocket.send(Message::Text(
                         r#"{"type":"error","message":"Invalid PCM packet."}"#.into(),
                     ));
@@ -355,7 +424,7 @@ fn handle_connection(
                     .map(|chunk| f32::from_le_bytes(*chunk))
                     .collect::<Vec<_>>();
                 let pushed = audio
-                    .lock()
+                    .try_lock()
                     .map_err(|_| "The audio engine is unavailable.".to_string())
                     .and_then(|host| {
                         host.push_external_pcm(samples, hello.sample_rate_hz, hello.channels)
@@ -368,23 +437,43 @@ fn handle_connection(
                         current.streaming = true;
                         current.last_packet_at_ms = now_ms();
                         current.last_error = None;
+                        drop(current);
+                        if waiting_for_route {
+                            let _ = websocket.send(Message::Text(
+                                format!(r#"{{"type":"ready","protocol":{BRIDGE_PROTOCOL}}}"#)
+                                    .into(),
+                            ));
+                            waiting_for_route = false;
+                        }
                     }
                     Err(error) => {
                         current.streaming = false;
                         current.last_error = Some(error.clone());
                         drop(current);
-                        let payload = serde_json::json!({
-                            "type": "error",
-                            "message": error,
-                        });
-                        let _ = websocket.send(Message::Text(payload.to_string().into()));
-                        break;
+                        if !waiting_for_route {
+                            let payload =
+                                serde_json::json!({ "type": "waiting", "message": error });
+                            let _ = websocket.send(Message::Text(payload.to_string().into()));
+                            waiting_for_route = true;
+                        }
                     }
                 }
             }
             Ok(Message::Text(text)) => {
-                if text.contains("\"type\":\"stopped\"") {
-                    break;
+                if let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) {
+                    match message.get("type").and_then(serde_json::Value::as_str) {
+                        Some("stopped") => break,
+                        Some("ping") => {
+                            let pong = serde_json::json!({ "type": "pong", "id": message.get("id").and_then(serde_json::Value::as_u64) });
+                            if websocket
+                                .send(Message::Text(pong.to_string().into()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             Ok(Message::Close(_)) => break,
@@ -431,5 +520,34 @@ mod tests {
     #[test]
     fn labels_are_bounded_by_characters() {
         assert_eq!(truncate_text("🎵abcdef", 4), "🎵abc");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn incomplete_handshake_is_bounded_before_authentication() {
+        use std::io::Write;
+        use std::time::Instant;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let status = Arc::new(Mutex::new(ExtensionBridgeStatus::initial(
+                "AABBCCDDEE".into(),
+            )));
+            let host = Arc::new(Mutex::new(AudioHost::new()));
+            let started = Instant::now();
+            handle_connection(
+                stream,
+                &status,
+                "AABBCCDDEE",
+                &host,
+                &AtomicU64::new(0),
+                &AtomicBool::new(false),
+            );
+            started.elapsed()
+        });
+        let mut client = TcpStream::connect(address).unwrap();
+        client.write_all(b"G").unwrap();
+        assert!(worker.join().unwrap() < Duration::from_secs(3));
     }
 }

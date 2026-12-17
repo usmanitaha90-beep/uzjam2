@@ -1,6 +1,6 @@
 # UZjam Windows build and run guide
 
-UZjam's Windows product is a Tauri v2 desktop shell around the shared web UI and portable Rust DSP. It offers an exact-tab Chrome extension route with no virtual cable, a preferred endpoint APO for in-place system-wide EQ, plus the explicit WASAPI source-to-output route as a compatibility fallback.
+UZjam's Windows development application is a Tauri v2 desktop shell around the shared web UI and portable Rust DSP. It offers a Chrome extension route with no virtual cable and explicit WASAPI source-to-output routing. The repository also includes endpoint APO source; a generally installable signed driver package is not included. See [release gates](docs/RELEASE_GATES.md) before distributing a build.
 
 ## Prerequisites
 
@@ -43,7 +43,7 @@ Then:
 3. Click **Load unpacked** and choose `target\extension\uzjam-tab-audio-0.6.0`.
 4. Pin **UZjam Tab Audio** to the Chrome toolbar.
 5. In the UZjam app, choose your DAC under **Settings → Windows audio → Listening output**.
-6. Choose **Source → Browser tab**, copy the pairing code, then click the Chrome extension and select a tab.
+6. Choose **Source → Browser tab** and copy the pairing code. Open the music tab in Chrome, click the extension on that tab, paste the code and press **Connect**. To use a different listed tab, choose **Open tab** and invoke the extension again there.
 
 The pairing code is generated locally, persists for this Windows user, and is stored by the extension after the first connection. Audio travels as stereo float PCM over a WebSocket bound to `127.0.0.1`; it is never uploaded. Chrome's unprocessed tab playback is suppressed while UZjam renders the processed signal to the selected DAC.
 
@@ -66,11 +66,11 @@ powershell -ExecutionPolicy Bypass -File .\tools\configure-windows-clean-audio.p
 
 The default command is user-scoped where possible and does not uninstall drivers, disable the DAC, or modify unrelated Razer/THX devices. If more than one device matches, the helper stops and prints the endpoint IDs rather than guessing. Reopen UZjam and the player after changing the endpoint processing state so both create fresh audio streams.
 
-Use this route for the current machine:
+For a virtual-cable compatibility route, substitute the actual endpoint names on the target machine:
 
-1. Set the Windows default output to `CABLE In 16ch`.
-2. In UZjam, select `CABLE In 16ch — System mix` as the capture source.
-3. Select `Speakers (TOPPING USB DAC)` as the processed output.
+1. Set the Windows default output to the virtual-cable playback endpoint.
+2. In UZjam, select that endpoint's **System mix** as the capture source.
+3. Select the physical DAC as the processed output.
 4. Start with a 256-frame buffer, Auto headroom, the limiter enabled, and bypass off.
 
 To restore Windows endpoint effects and allow a future signed UZjam endpoint APO to load on the DAC:
@@ -103,29 +103,40 @@ The package source is split intentionally:
 
 For a production release, replace the extension template's hardware-ID and topology-reference placeholders for each supported audio driver, assign a unique extension ID per shipped package, run `InfVerif`, generate catalogs with `Inf2Cat`, pass APO/HLK validation, and submit the packages for Microsoft driver signing. Do not register the raw DLL with `regsvr32`: endpoint APO discovery and isolation depend on the driver-store package and device association.
 
-The build script deliberately marks `package-status.json` as non-installable and never modifies an active audio endpoint. This prevents an unsigned development binary from being loaded into the Windows audio service.
+The build script marks `package-status.json` as non-installable and does not install or register the development component. Do not treat the staged files as a consumer driver installer. Direct status distinguishes **configured** profile intent from **runtime verified** processing; the current property-store interface cannot confirm that Windows is actually invoking the APO.
 
 ## Produce a Windows release
 
-Use the checked-in release driver from a normal PowerShell prompt:
+For a development installer, use:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild
 ```
 
-The script performs a clean npm install, runs every validation gate, invokes `npm run desktop:build`, and collects the Windows executable/installer under a timestamped `release\windows-*` directory. That directory also contains:
+This performs a clean npm install, runs the validation commands, builds the Windows application and packages the extension/APO development sources. Output goes under `release\windows-development-*` and remains explicitly nonproduction even when all automatic checks pass. The directory contains:
 
 - `SHA256SUMS.txt` for artifact verification;
 - `build-info.json` with tool versions, source revision, and validation status.
 - `uzjam-tab-audio-extension\` for Chrome's **Load unpacked** flow, plus a matching zip for transport.
 
-For a repeat build after dependencies and tests have already passed:
+For implementation-only iteration, dependencies and tests may be skipped only in explicitly marked development mode:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -SkipInstall -SkipValidation
+powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall -SkipValidation
 ```
 
-Do not publish a build made with `-SkipValidation` as a production release.
+For a signed production **candidate**, provision a code-signing certificate outside the repository, select its existing certificate-store thumbprint and run without development/validation-bypass flags:
+
+```powershell
+$env:SIGNTOOL_CERT_SHA1 = "<40-character certificate thumbprint>"
+powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1
+```
+
+The script requires clean committed source, runs validation, passes a temporary signing overlay to Tauri and verifies both the application and installer have valid timestamped Authenticode signatures from that signer. `SIGNTOOL_TIMESTAMP_URL` may specify the certificate provider's HTTP/HTTPS RFC3161 timestamp service. It does not install certificates, access private-key files, enroll a signing identity or publish anything. `-SkipValidation` and `-SkipBuild` are rejected in production-candidate mode.
+
+`build-info.json` records development/candidate classification, skipped checks and signature results. Passing application packaging gates is distinct from signed APO distribution, Chrome Store publication, hardware soak testing and true-peak certification. See [RELEASE_GATES.md](docs/RELEASE_GATES.md).
+
+The manual GitHub workflow is under `.github/workflows/verify-windows.yml`. It has no push/PR triggers. Once its reviewed definition is on the default branch, use **Actions → UZjam manual Windows verification → Run workflow**, select the candidate branch and optionally request unsigned development artifacts. Adding the workflow to a repair branch does not run tests.
 
 ## Presets and settings
 
@@ -135,10 +146,10 @@ Do not publish a build made with `-SkipValidation` as a production release.
 
 ## Current Windows limitations
 
-- The direct endpoint code is complete and smoke-tested, but it is not installable on arbitrary consumer hardware until its component and per-device extension packages are cataloged, Microsoft-signed, and associated with supported driver families.
+- The direct endpoint implementation and development smoke test exist, but it is not installable on arbitrary consumer hardware until its component and per-device extension packages are cataloged, Microsoft-signed and associated with supported driver families. New repair commits still require validation.
 - Exact-tab mode requires Chrome 116 or newer and the unpacked companion extension. Chrome Web Store publication is a separate distribution step.
 - Chrome internal pages, protected media, enterprise capture policies, and DRM can prevent a tab from being captured.
-- The extension route is stereo-first. It uses lightweight linear conversion when Chrome and the selected DAC expose different shared-mode sample rates.
+- The extension route is stereo-first. Its streaming band-limited converter retains fractional phase/history when Chrome and the selected DAC expose different shared-mode sample rates. Hardware quality/soak coverage remains required.
 - Exclusive-mode or hardware-offload applications can bypass shared endpoint effects.
 - If direct mode is unavailable, the compatibility route still cannot feed loopback capture back to the same physical endpoint without duplicated dry audio. Use a distinct source/output route for that fallback.
 - Endpoint resets trigger bounded recovery of the exact last-working route when **Reconnect automatically** is enabled. Missing or renamed devices are never substituted; topology changes still require manual selection.
@@ -147,7 +158,7 @@ Do not publish a build made with `-SkipValidation` as a production release.
 - The DSP path is stereo-first. Multichannel content is outside this MVP.
 - The APO EQs the first stereo pair and latency-aligns remaining channels rather than applying surround-channel-specific correction.
 - `limiterEnabled` inserts the shared stereo-linked 5 ms look-ahead limiter. Its 4× interpolated peak detector and hard ceiling are tested for digital overs, but it is not a standards-certified broadcast true-peak implementation. Auto headroom remains the default transparent protection mechanism.
-- Release artifacts are unsigned unless Windows code-signing credentials are configured outside the repository. Unsigned installers can trigger Microsoft Defender SmartScreen and are not suitable for broad production distribution.
+- Development artifacts may be unsigned. Production-candidate packaging refuses unsigned/invalid/non-timestamped application and installer signatures. Signing material must be provisioned outside the repository; even a valid new signer may still need to establish Microsoft SmartScreen reputation.
 - The NSIS installer uses the WebView2 download bootstrapper when the runtime is absent, so first installation can require internet access.
 - macOS, Linux, Android, and iOS adapters are not included in this Windows build. The profile and DSP crates remain platform-neutral for those future adapters.
 

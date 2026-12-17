@@ -5,16 +5,18 @@
   "description": "Send one Chrome tab through the UZjam desktop EQ and your selected DAC.",
   "minimum_chrome_version": "116",
   "permissions": [
+    "activeTab",
     "offscreen",
     "storage",
     "tabCapture",
     "tabs"
   ],
   "host_permissions": [
-    "ws://127.0.0.1/*"
+    "http://127.0.0.1/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "action": {
     "default_title": "Choose a tab for UZjam",

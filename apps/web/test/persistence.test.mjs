@@ -11,6 +11,24 @@ import {
 } from "../src/persistence.js";
 import { createSessionPersistence } from "../src/session-persistence.js";
 
+test("rejects invalid canonical profiles before a backup replaces usable settings", () => {
+  const state = { schemaVersion: APP_STATE_SCHEMA_VERSION, settings: {}, profiles: [], bands: [], uzjamProfile: { schemaVersion: 999 } };
+  assert.throws(() => readSettingsBackup(createSettingsBackup(state)), /schemaVersion/);
+  const storage = new MemoryStorage();
+  assert.throws(() => savePersistedState(storage, state), /schemaVersion/);
+  assert.equal(storage.getItem(STORAGE_KEYS.primary), null);
+});
+
+test("semantically corrupt primary profiles fall back to the last usable snapshot", () => {
+  const safe = { schemaVersion: APP_STATE_SCHEMA_VERSION, settings: {}, profiles: [], bands: [] };
+  const invalid = { ...safe, uzjamProfile: { schemaVersion: 999 } };
+  const storage = new MemoryStorage({ [STORAGE_KEYS.primary]: JSON.stringify(invalid), [STORAGE_KEYS.backup]: JSON.stringify(safe) });
+  const loaded = loadPersistedState(storage);
+  assert.deepEqual(loaded.state, safe);
+  assert.equal(loaded.recovered, true);
+  assert.equal(loaded.source, "backup");
+});
+
 class MemoryStorage {
   constructor(entries = {}) {
     this.values = new Map(Object.entries(entries));

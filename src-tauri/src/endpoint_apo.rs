@@ -6,6 +6,9 @@ pub struct DirectAudioStatus {
     pub supported: bool,
     pub installed: bool,
     pub active: bool,
+    /// Stored enable intent, distinct from confirmation that an APO is running.
+    pub configured: bool,
+    pub runtime_verified: bool,
     pub output_device_id: Option<String>,
     pub status_detail: String,
     pub last_error: Option<String>,
@@ -17,6 +20,8 @@ pub fn status(output_device_id: Option<String>) -> Result<DirectAudioStatus, Str
         supported: false,
         installed: false,
         active: false,
+        configured: false,
+        runtime_verified: false,
         output_device_id,
         status_detail: "Direct system audio is available on Windows 11.".to_string(),
         last_error: None,
@@ -268,6 +273,8 @@ mod windows_impl {
                 supported: true,
                 installed: false,
                 active: false,
+                configured: false,
+                runtime_verified: false,
                 output_device_id,
                 status_detail: "Direct processing is not installed for this output device."
                     .to_string(),
@@ -277,14 +284,16 @@ mod windows_impl {
 
         match effect_store(&endpoint, false) {
             Ok(store) => {
-                let active = stored_profile_enabled(&store);
+                let configured = stored_profile_enabled(&store);
                 Ok(DirectAudioStatus {
                     supported: true,
                     installed: true,
-                    active,
+                    active: false,
+                    configured,
+                    runtime_verified: false,
                     output_device_id,
-                    status_detail: if active {
-                        "UZjam is processing all audio sent to this output.".to_string()
+                    status_detail: if configured {
+                        "Direct EQ is configured for this output. Runtime processing cannot be verified; Windows effects or exclusive playback may bypass it.".to_string()
                     } else {
                         "The direct component is ready and bypassed.".to_string()
                     },
@@ -295,6 +304,8 @@ mod windows_impl {
                 supported: true,
                 installed: true,
                 active: false,
+                configured: false,
+                runtime_verified: false,
                 output_device_id,
                 status_detail: "The direct component is installed but unavailable.".to_string(),
                 last_error: Some(error),
@@ -322,10 +333,12 @@ mod windows_impl {
         Ok(DirectAudioStatus {
             supported: true,
             installed: true,
-            active: config.enabled != 0,
+            active: false,
+            configured: config.enabled != 0,
+            runtime_verified: false,
             output_device_id,
             status_detail: if config.enabled != 0 {
-                "UZjam is processing all audio sent to this output.".to_string()
+                "Direct EQ settings were saved to this output. Runtime processing has not been verified.".to_string()
             } else {
                 "The direct component is ready and bypassed.".to_string()
             },

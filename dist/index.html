@@ -62,14 +62,14 @@
       </button>
 
       <nav class="rail-nav">
-        <button class="nav-item active" data-view="studio" aria-current="page"><svg><use href="#i-eq"/></svg><span>EQ Studio</span><kbd>1</kbd></button>
-        <button class="nav-item" data-view="library"><svg><use href="#i-library"/></svg><span>Library</span><kbd>2</kbd></button>
-        <button class="nav-item" data-view="queue"><svg><use href="#i-queue"/></svg><span>Queue</span><kbd>3</kbd></button>
-        <button class="nav-item" data-view="signal"><svg><use href="#i-signal"/></svg><span>Signal Path</span><kbd>4</kbd></button>
+        <button class="nav-item active" data-view="studio" aria-label="EQ Studio" title="EQ Studio · 1" aria-current="page"><svg aria-hidden="true"><use href="#i-eq"/></svg><span>EQ Studio</span><kbd>1</kbd></button>
+        <button class="nav-item" data-view="library" aria-label="Library" title="Library · 2"><svg aria-hidden="true"><use href="#i-library"/></svg><span>Library</span><kbd>2</kbd></button>
+        <button class="nav-item" data-view="queue" aria-label="Queue" title="Queue · 3"><svg aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span><kbd>3</kbd></button>
+        <button class="nav-item" data-view="signal" aria-label="Signal Path" title="Signal Path · 4"><svg aria-hidden="true"><use href="#i-signal"/></svg><span>Signal Path</span><kbd>4</kbd></button>
       </nav>
 
       <div class="rail-bottom">
-        <button class="nav-item" data-view="settings"><svg><use href="#i-settings"/></svg><span>Settings</span><kbd>5</kbd></button>
+        <button class="nav-item" data-view="settings" aria-label="Settings" title="Settings · 5"><svg aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span><kbd>5</kbd></button>
         <div class="output-pill">
           <span class="status-dot" aria-hidden="true"></span>
           <div><small>OUTPUT</small><strong id="railOutput">Built-in audio</strong></div>
@@ -146,6 +146,11 @@
                 <button data-band-count="30">30-band</button>
               </div>
               <p class="resolution-note advanced-only" id="resolutionNote">Fast tonal shaping · fully parametric</p>
+            </div>
+
+            <div id="underlyingTuningNote" class="underlying-tuning-note basic-only" hidden>
+              <span id="underlyingTuningText">This profile includes detailed EQ filters. Your six tone controls adjust that sound.</span>
+              <button id="inspectUnderlyingTuning" class="text-button" type="button">Inspect tuning <span aria-hidden="true">↗</span></button>
             </div>
 
             <div class="metric-row" aria-label="Equalizer safety metrics">
@@ -243,11 +248,12 @@
                   <path id="monitorSpectrumPath" class="monitor-spectrum-path" d=""/>
                 </svg>
                 <div class="spectrum-labels"><span>20</span><span>100</span><span>1k</span><span>10k</span><span>20k</span></div>
-                <p>Play a local track to see the spectrum.</p>
+                <p>Connect an audio source to see its live spectrum.</p>
               </div>
               <div class="monitor-footer"><span><i class="safe-dot"></i><b id="monitorStatus">Ready</b></span><button id="monitorResetButton" class="text-button">Reset peak</button></div>
             </aside>
             </div>
+            <div id="basicPeakDock" class="basic-peak-dock basic-only" aria-label="Peak handling"></div>
           </div>
 
           <aside class="inspector" aria-label="Equalizer controls">
@@ -261,6 +267,11 @@
                 <button data-filter="lowshelf">Low shelf</button>
                 <button data-filter="peaking">Peak</button>
                 <button data-filter="highshelf">High shelf</button>
+                <button data-filter="lowpass">Low pass</button>
+                <button data-filter="highpass">High pass</button>
+                <button data-filter="notch">Notch</button>
+                <button data-filter="bandpass">Band pass</button>
+                <button data-filter="allpass">All pass</button>
               </div>
 
               <div class="parameter-stack">
@@ -269,7 +280,7 @@
                   <input id="frequencyRange" class="range" type="range" min="0" max="1000" step="1" aria-label="Selected band frequency">
                 </div>
                 <div class="parameter-control">
-                  <div class="parameter-label"><label for="gainInput">Gain</label><div><input id="gainInput" type="number" min="-18" max="18" step=".1"><span>dB</span></div></div>
+                  <div class="parameter-label"><label for="gainInput">Gain</label><div><input id="gainInput" type="number" step=".1"><span>dB</span></div></div>
                   <input id="gainRange" class="range gain-range" type="range" min="-18" max="18" step=".1" aria-label="Selected band gain">
                 </div>
                 <div class="parameter-control q-control">
@@ -321,13 +332,13 @@
                   <p id="policyExplanation">UZjam calculates the combined curve peak and applies only the static attenuation needed to preserve it.</p>
                 </div>
 
-                <div class="manual-headroom advanced-only">
-                  <div class="headroom-toggle-row">
+                <div class="manual-headroom">
+                  <div class="headroom-toggle-row advanced-only">
                     <div><strong>Headroom</strong><small>Applied before the EQ</small></div>
                     <label class="switch"><input id="headroomEnabledInput" type="checkbox" checked><span></span><em id="headroomToggleLabel">Enabled</em></label>
                   </div>
                   <div class="parameter-control">
-                    <div class="parameter-label"><label for="headroomInput">Manual amount</label><div><input id="headroomInput" type="number" min="0" max="24" step=".1"><span>dB</span></div></div>
+                    <div class="parameter-label"><label for="headroomInput">Manual amount</label><div><input id="headroomInput" type="number" min="0" step=".1"><span>dB</span></div></div>
                     <input id="headroomRange" class="range" type="range" min="0" max="24" step=".1" aria-label="Manual headroom">
                   </div>
                   <div class="true-peak-row">
@@ -541,12 +552,12 @@
     </main>
   </div>
 
-  <dialog id="sourceDialog" class="modal source-dialog">
+  <dialog id="sourceDialog" class="modal source-dialog" aria-labelledby="sourceDialogTitle" aria-describedby="sourceDialogDescription">
     <form method="dialog">
       <button class="dialog-close" value="cancel" aria-label="Close"><svg><use href="#i-close"/></svg></button>
       <p class="eyebrow">AUDIO SOURCE</p>
-      <h2>What do you want to hear?</h2>
-      <p>Both choices stay on this device and use the same UZjam EQ, meters, and headroom protection.</p>
+      <h2 id="sourceDialogTitle">What do you want to hear?</h2>
+      <p id="sourceDialogDescription">Both choices stay on this device and use the same UZjam EQ, meters, and headroom protection.</p>
       <div class="source-options">
         <button id="chooseTabSource" class="source-option featured" type="button">
           <span class="source-option-icon"><svg><use href="#i-tab-audio"/></svg></span>
@@ -555,7 +566,7 @@
         </button>
         <button id="chooseLocalSource" class="source-option" type="button">
           <span class="source-option-icon"><svg><use href="#i-folder"/></svg></span>
-          <span class="source-option-copy"><strong>Local files</strong><small>Play FLAC, ALAC, WAV, AIFF, MP3, AAC, OGG, or Opus stored on this device.</small></span>
+          <span class="source-option-copy"><strong>Local files</strong><small>Choose audio stored on this device. Format support depends on your browser or WebView.</small></span>
           <span class="source-option-action">Choose files</span>
         </button>
       </div>
@@ -566,13 +577,13 @@
 
   <span id="captureAnnouncement" class="sr-only" role="status" aria-live="polite"></span>
 
-  <dialog id="clipDialog" class="modal">
+  <dialog id="clipDialog" class="modal" aria-labelledby="clipDialogTitle" aria-describedby="clipDialogDescription">
     <form method="dialog">
       <button class="dialog-close" value="cancel" aria-label="Close"><svg><use href="#i-close"/></svg></button>
       <div class="warning-mark"><svg><use href="#i-warning"/></svg></div>
       <p class="eyebrow">ADVANCED CHOICE</p>
-      <h2>Protection will be off</h2>
-      <p>Headroom lowers the signal before EQ so boosted frequencies stay below digital full scale. Turning it off can cause audible distortion at the output or during encoding.</p>
+      <h2 id="clipDialogTitle">Protection will be off</h2>
+      <p id="clipDialogDescription">Headroom lowers the signal before EQ so boosted frequencies stay below digital full scale. Turning it off can cause audible distortion at the output or during encoding.</p>
       <ul>
         <li>UZjam will keep your exact curve and apply no protective attenuation.</li>
         <li>The graph and meters will stay red whenever clipping is possible.</li>
@@ -583,13 +594,13 @@
     </form>
   </dialog>
 
-  <dialog id="newProfileDialog" class="modal compact-modal">
+  <dialog id="newProfileDialog" class="modal compact-modal" aria-labelledby="newProfileDialogTitle">
     <form method="dialog" id="newProfileForm">
-      <button class="dialog-close" value="cancel" aria-label="Close"><svg><use href="#i-close"/></svg></button>
-      <p class="eyebrow">NEW PROFILE</p><h2>Save this tuning</h2>
+      <button class="dialog-close" type="submit" value="cancel" formnovalidate aria-label="Close"><svg><use href="#i-close"/></svg></button>
+      <p class="eyebrow">NEW PROFILE</p><h2 id="newProfileDialogTitle">Save this tuning</h2>
       <label class="dialog-field"><span>Name</span><input id="newProfileName" type="text" maxlength="42" placeholder="e.g. Late-night detail" required></label>
       <label class="dialog-field"><span>Headphone or output</span><input id="newProfileDevice" type="text" maxlength="50" placeholder="Optional"></label>
-      <div class="dialog-actions"><button class="button subtle" value="cancel">Cancel</button><button class="button primary" value="default">Save profile</button></div>
+      <div class="dialog-actions"><button class="button subtle" type="submit" value="cancel" formnovalidate>Cancel</button><button class="button primary" type="submit" value="default">Save profile</button></div>
     </form>
   </dialog>
 

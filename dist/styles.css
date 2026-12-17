@@ -2592,3 +2592,136 @@ html.reduce-motion .capture-level i:nth-child(5) { transform: scaleY(.9); }
   .native-audio-field { grid-template-columns: 1fr; gap: 6px; }
   .native-audio-actions { grid-template-columns: 1fr; }
 }
+
+/* Audit repair: readable controls, explicit tuning layers, and parity in Basic. */
+html[data-theme="light"] { --quiet: #706b7c; --muted: #625d6d; }
+.eyebrow, .metric > span, .metric strong small, .metric em,
+.graph-title > span, .graph-legend, .graph-instruction,
+.tone-zone span, .tone-zone strong small, .fader-index,
+.fader-lane small, .fader-lane button, .band-chip small,
+.section-copy, .policy-card small, .policy-explainer p,
+.budget-labels, .parameter-label span, .headroom-toggle-row small,
+.setting-row small, .settings-card-heading > small, .privacy-summary small,
+.source-option-copy small, .capture-status-copy span, .capture-support-note,
+.native-audio-callout small, .native-section-label small,
+.native-audio-status-row small, .native-audio-field small,
+.native-route-hint, .native-audio-telemetry small, .native-audio-note,
+.now-playing span, .timeline, .format-chip, .processor-chip,
+.signal-node p, .signal-node small, .signal-node > em,
+.telemetry-card dt, .telemetry-card dd, .telemetry-meter span,
+.toast p, .toast strong, .spectrum-labels, .vu-scale, .vu-channel output {
+  font-size: 11px;
+}
+.field-label, .parameter-label label, .setting-row strong,
+.native-audio-field strong, .filter-type-row button,
+.fader-lane input[type="number"], .source-button,
+.source-option-action, .capture-stop, .native-audio-telemetry strong {
+  font-size: 12px;
+}
+.metric > span, .eyebrow, .graph-title > span,
+.signal-node p, .native-audio-telemetry small { letter-spacing: .065em; }
+.axis-labels { font-size: 11px; }
+.filter-type-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.filter-type-row button { min-height: 38px; padding-inline: 6px; }
+.filter-type-row button.active {
+  background: var(--violet-soft);
+  color: var(--violet);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--violet) 24%, transparent);
+}
+.inspector.no-selection .inspector-scroll > :not(.peak-section) { display: none; }
+.inspector.no-selection .peak-section { margin-top: 0; }
+.underlying-tuning-note {
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--violet) 23%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--violet-soft) 48%, var(--surface));
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.underlying-tuning-note .text-button { flex: 0 0 auto; min-height: 36px; padding: 0 8px; font-size: 12px; }
+body[data-mode="basic"] .basic-peak-dock { display: block; margin-top: 20px; }
+.basic-peak-dock:empty { display: none !important; }
+.basic-peak-dock .peak-section {
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: linear-gradient(145deg, var(--surface), color-mix(in srgb, var(--violet-soft) 20%, var(--surface)));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--violet) 5%, transparent);
+}
+.basic-peak-dock .policy-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+body[data-mode="basic"] .basic-peak-dock .policy-card {
+  grid-template-columns: 30px minmax(0, 1fr) 16px;
+  gap: 9px;
+  min-height: 74px;
+  padding: 12px;
+}
+body[data-mode="basic"] .basic-peak-dock .policy-card small { display: block; font-size: 11px; line-height: 1.35; }
+.basic-peak-dock .manual-headroom { grid-template-columns: minmax(0, 1fr) minmax(180px, .8fr); gap: 20px; align-items: center; }
+.basic-peak-dock .true-peak-row { padding: 10px 0 10px 20px; border-top: 0; border-left: 1px solid var(--line-soft); }
+.basic-peak-dock .section-copy { max-width: 72ch; font-size: 12px; }
+.album-art.has-cover { background-size: cover; background-position: center; background-repeat: no-repeat; }
+.album-art.has-cover::before, .album-art.has-cover > span { display: none; }
+.album-art.has-cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgba(0,0,0,.26)); pointer-events: none; }
+.album-art.has-cover .album-play { z-index: 1; }
+.source-dialog .capture-support-note { font-size: 12px !important; }
+.source-option-copy small { line-height: 1.5; }
+.dialog-close { width: 40px; height: 40px; }
+.dialog-field input { min-height: 44px; }
+.modal h2 { padding-right: 20px; }
+.native-audio-note, .native-route-hint { line-height: 1.55; }
+.switch em { font-size: 12px; }
+.nav-item:focus-visible { outline-offset: -3px; }
+
+@media (max-width: 1180px) {
+  .basic-peak-dock .policy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .basic-peak-dock .peak-section { padding: 17px; }
+}
+
+@media (max-width: 900px) {
+  .button, .power-button, .icon-button, .text-button, .player-icon, .play-button,
+  .source-button, .capture-stop, .dialog-close, .queue-actions button,
+  .mode-switch button, .control-style-switch button, .band-count-switch button,
+  .monitor-switch button, .filter-type-row button, .graph-channel button,
+  .profile-card footer button, .fader-lane button {
+    min-height: 44px;
+  }
+  .icon-button, .player-icon, .play-button, .dialog-close, .queue-actions button { min-width: 44px; }
+  .range, .timeline input { min-height: 44px; }
+  .parameter-label > div { min-height: 44px; }
+  .fader-lane input[type="number"] { height: 44px; }
+  .switch { min-height: 44px; }
+  .now-playing strong { font-size: 12px; }
+  .now-playing span { font-size: 11px; }
+  .native-audio-field .select-control { min-height: 44px; }
+  .tone-zone { min-height: 62px; }
+  .underlying-tuning-note .text-button { min-height: 44px; }
+  .source-option-copy small { font-size: 12px; }
+  .source-dialog .dialog-actions .button { min-width: 86px; }
+}
+
+@media (max-width: 640px) {
+  .studio-heading .eyebrow, .metric > span, .graph-title > span { font-size: 11px; }
+  .underlying-tuning-note { align-items: flex-start; flex-direction: column; gap: 6px; padding: 12px; }
+  .underlying-tuning-note .text-button { align-self: flex-end; }
+  .basic-peak-dock .peak-section { padding: 15px; }
+  .basic-peak-dock .manual-headroom { grid-template-columns: 1fr; gap: 12px; }
+  .basic-peak-dock .true-peak-row { padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--line-soft); }
+  .source-option-copy small, .capture-status-copy span { font-size: 11px; }
+  .native-audio-telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .native-audio-telemetry > span:nth-child(2) { border-right: 0; }
+  .native-audio-telemetry > span:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
+  .source-option-action { min-height: 36px; font-size: 11px; }
+  .capture-status .button { min-height: 44px; }
+}
+
+@media (max-width: 420px) {
+  .basic-peak-dock .policy-grid { grid-template-columns: 1fr; }
+  body[data-mode="basic"] .basic-peak-dock .policy-card { min-height: 66px; }
+  .tone-zone span { font-size: 11px; }
+  .player-bar.capture-active .now-playing span { font-size: 11px; }
+}

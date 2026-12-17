@@ -1,37 +1,29 @@
 class UzjamPcmCapture extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.frames = [];
-    this.frameCount = 0;
     this.targetFrames = 512;
+    this.packet = new Float32Array(this.targetFrames * 2);
+    this.frameCount = 0;
   }
 
   process(inputs, outputs) {
+    for (const channel of outputs[0] || []) channel.fill(0);
     const input = inputs[0];
-    const output = outputs[0];
-    if (!input || !input.length || !input[0]) return true;
+    if (!input?.length || !input[0]) return true;
     const left = input[0];
     const right = input[1] || left;
-    const block = new Float32Array(left.length * 2);
     for (let frame = 0; frame < left.length; frame += 1) {
-      block[frame * 2] = left[frame] || 0;
-      block[frame * 2 + 1] = right[frame] || 0;
-    }
-    this.frames.push(block);
-    this.frameCount += left.length;
-    if (this.frameCount >= this.targetFrames) {
-      const interleaved = new Float32Array(this.frameCount * 2);
-      let offset = 0;
-      for (const queued of this.frames) {
-        interleaved.set(queued, offset);
-        offset += queued.length;
+      const l = left[frame] || 0;
+      const r = right[frame] || 0;
+      this.packet[this.frameCount * 2] = Number.isFinite(l) ? l : 0;
+      this.packet[this.frameCount * 2 + 1] = Number.isFinite(r) ? r : 0;
+      this.frameCount += 1;
+      if (this.frameCount === this.targetFrames) {
+        const data = this.packet.buffer;
+        this.port.postMessage({ type: "pcm", data, contextTime: currentTime + frame / sampleRate }, [data]);
+        this.packet = new Float32Array(this.targetFrames * 2);
+        this.frameCount = 0;
       }
-      this.frames = [];
-      this.frameCount = 0;
-      this.port.postMessage(interleaved.buffer, [interleaved.buffer]);
-    }
-    if (output && output.length) {
-      for (const channel of output) channel.fill(0);
     }
     return true;
   }

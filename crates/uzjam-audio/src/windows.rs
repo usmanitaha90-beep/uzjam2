@@ -5,6 +5,8 @@
 //! different output endpoint. Transparent same-endpoint interception requires
 //! an APO or virtual audio driver and is deliberately not claimed here.
 
+use crate::monitor::OutputMonitor;
+use crate::resampler::StreamingStereoResampler;
 use crate::{
     validate_route, AudioBackend, AudioDevice, AudioError, AudioProcessor, AudioRoute, AudioSource,
     AudioSourceKind, AudioStream, DeviceTransport, Platform, PlatformCapabilities, SampleFormat,
@@ -17,7 +19,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wasapi::{
     AudioCaptureClient, AudioClient, AudioRenderClient, Device, DeviceEnumerator, Direction,
     Handle, SampleType, StreamMode, WasapiError, WaveFormat,
@@ -373,6 +375,7 @@ struct SharedTelemetry {
     clipped_samples: AtomicU64,
     input_peak_bits: AtomicU32,
     output_peak_bits: AtomicU32,
+    monitor: OutputMonitor,
 }
 
 impl SharedTelemetry {
@@ -393,10 +396,12 @@ impl SharedTelemetry {
             clipped_samples: AtomicU64::new(0),
             input_peak_bits: AtomicU32::new((-120.0_f32).to_bits()),
             output_peak_bits: AtomicU32::new((-120.0_f32).to_bits()),
+            monitor: OutputMonitor::new(),
         }
     }
 
     fn snapshot(&self, state: StreamState) -> StreamTelemetry {
+        let monitor = self.monitor.snapshot(self.sample_rate_hz);
         StreamTelemetry {
             state,
             sample_rate_hz: self.sample_rate_hz,
@@ -414,10 +419,15 @@ impl SharedTelemetry {
             clipped_samples: self.clipped_samples.load(Ordering::Relaxed),
             input_peak_dbfs: f32::from_bits(self.input_peak_bits.load(Ordering::Relaxed)),
             output_peak_dbfs: f32::from_bits(self.output_peak_bits.load(Ordering::Relaxed)),
+            output_rms_dbfs: monitor.rms_dbfs,
+            output_channel_peak_dbfs: monitor.peak_dbfs,
+            spectrum_dbfs: monitor.spectrum_dbfs,
+            monitor_available: monitor.available && state == StreamState::Running,
         }
     }
 
     fn reset(&self) {
+        self.monitor.reset();
         self.capture_buffer_frames.store(0, Ordering::Relaxed);
         self.render_buffer_frames.store(0, Ordering::Relaxed);
         self.queue_fill_frames.store(0, Ordering::Relaxed);
@@ -946,13 +956,14 @@ impl CaptureEndpoint {
     }
 }
 
-const EXTERNAL_PACKET_QUEUE: usize = 96;
+const EXTERNAL_PACKET_QUEUE: usize = 24;
 const MAX_EXTERNAL_PACKET_SAMPLES: usize = 262_144;
 
 struct ExternalPcmPacket {
     samples: Vec<f32>,
     sample_rate_hz: u32,
     channels: u16,
+    received_at: Instant,
 }
 
 /// Non-blocking input handle for a WASAPI stream backed by external PCM.
@@ -1001,6 +1012,7 @@ impl ExternalPcmInput {
             samples,
             sample_rate_hz,
             channels,
+            received_at: Instant::now(),
         }) {
             Ok(()) => Ok(()),
             Err(mpsc::TrySendError::Full(_)) => {
@@ -1289,10 +1301,21 @@ fn run_external_route(
     let mut render = vec![0.0_f32; endpoint.buffer_frames as usize * channels];
     let mut input = vec![0.0_f32; (endpoint.buffer_frames as usize + 1) * channels];
     let mut received_audio = false;
+    let mut resampler = StreamingStereoResampler::new(config.sample_rate_hz);
 
     while !stop_requested.load(Ordering::Acquire) {
         while let Ok(packet) = receiver.try_recv() {
-            let mut converted = convert_external_packet(packet, config);
+            if packet.received_at.elapsed() > Duration::from_millis(250) {
+                telemetry.dropped_frames.fetch_add(
+                    (packet.samples.len() / packet.channels as usize) as u64,
+                    Ordering::Relaxed,
+                );
+                telemetry.discontinuities.fetch_add(1, Ordering::Relaxed);
+                resampler = StreamingStereoResampler::new(config.sample_rate_hz);
+                continue;
+            }
+            let mut converted =
+                resampler.convert(&packet.samples, packet.sample_rate_hz, packet.channels);
             if converted.is_empty() {
                 continue;
             }
@@ -1412,42 +1435,9 @@ fn run_external_route(
         telemetry
             .output_peak_bits
             .store(peak_dbfs(&render[..needed]).to_bits(), Ordering::Relaxed);
+        telemetry.monitor.push(&render[..needed], channels);
     }
     Ok(())
-}
-
-fn convert_external_packet(packet: ExternalPcmPacket, config: StreamConfig) -> Vec<f32> {
-    let input_channels = packet.channels as usize;
-    let input_frames = packet.samples.len() / input_channels;
-    if input_frames == 0 {
-        return Vec::new();
-    }
-    let mut stereo = Vec::with_capacity(input_frames * 2);
-    for frame in packet.samples.chunks_exact(input_channels) {
-        let left = if frame[0].is_finite() { frame[0] } else { 0.0 };
-        let raw_right = if input_channels > 1 {
-            frame[1]
-        } else {
-            frame[0]
-        };
-        let right = if raw_right.is_finite() {
-            raw_right
-        } else {
-            0.0
-        };
-        stereo.push(left);
-        stereo.push(right);
-    }
-    if packet.sample_rate_hz == config.sample_rate_hz {
-        return stereo;
-    }
-    let output_frames = ((input_frames as u64 * config.sample_rate_hz as u64
-        + packet.sample_rate_hz as u64 / 2)
-        / packet.sample_rate_hz as u64)
-        .max(1) as usize;
-    let mut converted = vec![0.0_f32; output_frames * 2];
-    resample_interleaved_linear(&stereo, input_frames, &mut converted, output_frames, 2);
-    converted
 }
 
 struct RenderEndpoint {
@@ -1647,6 +1637,7 @@ impl RenderThreadTask {
                 telemetry
                     .output_peak_bits
                     .store(peak_dbfs(&samples[..needed]).to_bits(), Ordering::Relaxed);
+                telemetry.monitor.push(&samples[..needed], channels);
             }
             Ok(())
         })();
@@ -1806,8 +1797,13 @@ mod tests {
             samples: vec![0.25, -0.5],
             sample_rate_hz: 48_000,
             channels: 1,
+            received_at: Instant::now(),
         };
-        let converted = convert_external_packet(packet, StreamConfig::default());
+        let converted = StreamingStereoResampler::new(48_000).convert(
+            &packet.samples,
+            packet.sample_rate_hz,
+            packet.channels,
+        );
         assert_eq!(converted, vec![0.25, 0.25, -0.5, -0.5]);
     }
 
@@ -1817,12 +1813,18 @@ mod tests {
             samples: vec![0.0; 480 * 2],
             sample_rate_hz: 48_000,
             channels: 2,
+            received_at: Instant::now(),
         };
         let config = StreamConfig {
             sample_rate_hz: 44_100,
             ..StreamConfig::default()
         };
-        let converted = convert_external_packet(packet, config);
-        assert_eq!(converted.len(), 441 * 2);
+        let converted = StreamingStereoResampler::new(config.sample_rate_hz).convert(
+            &packet.samples,
+            packet.sample_rate_hz,
+            packet.channels,
+        );
+        // The streaming FIR retains future frames for its 32-frame look-ahead.
+        assert_eq!(converted.len(), 412 * 2);
     }
 }
