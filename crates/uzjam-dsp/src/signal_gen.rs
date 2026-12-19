@@ -104,7 +104,10 @@ impl TestSignalGenerator {
         let out = match self.config.kind {
             TestSignalKind::Silence => (0.0, 0.0),
             TestSignalKind::Sine => {
-                let freq = self.config.frequency_hz.clamp(10.0, self.sample_rate_hz * 0.48);
+                let freq = self
+                    .config
+                    .frequency_hz
+                    .clamp(10.0, self.sample_rate_hz * 0.48);
                 let s = self.phase.sin() * gain;
                 self.phase = (self.phase + TAU * freq / self.sample_rate_hz) % TAU;
                 (s as f32, s as f32)
@@ -153,7 +156,7 @@ impl TestSignalGenerator {
     }
 
     pub fn fill_interleaved_stereo(&mut self, buffer: &mut [f32]) {
-        for frame in buffer.chunks_exact_mut(2) {
+        for frame in buffer.as_chunks_mut::<2>().0 {
             let (l, r) = self.next_stereo_frame();
             frame[0] = l;
             frame[1] = r;
@@ -196,7 +199,8 @@ mod tests {
         let mut buf = vec![0.0_f32; 8192];
         pink.fill_interleaved_stereo(&mut buf);
         assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
-        let rms = (buf.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / buf.len() as f64).sqrt();
+        let rms =
+            (buf.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / buf.len() as f64).sqrt();
         assert!(rms > 0.01);
     }
 }

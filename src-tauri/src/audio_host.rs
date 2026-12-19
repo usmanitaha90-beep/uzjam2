@@ -806,9 +806,7 @@ impl AudioHost {
             sample_rate_hz as f64,
             Some(Arc::clone(&self.chain_meter)),
         )
-        .map_err(|error| {
-            format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}")
-        })?;
+        .map_err(|error| format!("The EQ profile cannot run at {sample_rate_hz} Hz: {error:?}"))?;
         self.active_dsp_latency_frames = next.latency_frames() as u32;
         let pending = self
             .pending_processor

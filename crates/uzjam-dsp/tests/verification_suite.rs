@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use uzjam_core::{
     builtin_presets, export_equalizer_apo_effective, parse_equalizer_apo, ChannelMode,
-    ClippingPolicy, DspSettings, EqFilter, FilterKind, HeadroomMode, ProfileMetadata,
-    UzjamProfile, PROFILE_SCHEMA_VERSION,
+    ClippingPolicy, DspSettings, EqFilter, FilterKind, HeadroomMode, ProfileMetadata, UzjamProfile,
+    PROFILE_SCHEMA_VERSION,
 };
 use uzjam_dsp::{
     analyze_headroom, analyze_profile, effective_channel_response_db, DspChainProcessor,
@@ -55,7 +55,7 @@ fn measure_sine_gain_db(profile: &UzjamProfile, freq_hz: f64, sr: f64) -> (f64, 
 
     let mut in_l = 0.0_f64;
     let mut in_r = 0.0_f64;
-    for f in buf[settle_frames * 2..].chunks_exact(2) {
+    for f in buf[settle_frames * 2..].as_chunks::<2>().0 {
         in_l += f64::from(f[0]) * f64::from(f[0]);
         in_r += f64::from(f[1]) * f64::from(f[1]);
     }
@@ -63,7 +63,7 @@ fn measure_sine_gain_db(profile: &UzjamProfile, freq_hz: f64, sr: f64) -> (f64, 
 
     let mut out_l = 0.0_f64;
     let mut out_r = 0.0_f64;
-    for f in buf[settle_frames * 2..].chunks_exact(2) {
+    for f in buf[settle_frames * 2..].as_chunks::<2>().0 {
         assert!(f[0].is_finite() && f[1].is_finite());
         out_l += f64::from(f[0]) * f64::from(f[0]);
         out_r += f64::from(f[1]) * f64::from(f[1]);
@@ -184,7 +184,10 @@ fn verifies_smooth_mode_pcm_matches_analysis_for_graphic_eq_and_six_basic_tone_c
         None,
         None,
     );
-    assert!(apo_txt.contains(&format!("Preamp: {:.2} dB", analysis.headroom.effective_preamp_db)));
+    assert!(apo_txt.contains(&format!(
+        "Preamp: {:.2} dB",
+        analysis.headroom.effective_preamp_db
+    )));
     let parsed = parse_equalizer_apo(&apo_txt, "SmoothRoundtrip").unwrap();
     assert!(parsed.filters.len() >= 7);
 }
@@ -252,7 +255,11 @@ fn verifies_non_48khz_and_near_nyquist_edge_frequency_headroom_and_pcm() {
 fn verifies_complete_two_second_log_sweep_four_stage_stereo_test_and_noise_stability() {
     let sr = 48_000.0;
     let presets = builtin_presets();
-    assert_eq!(presets.len(), 13, "all 13 built-in Basic presets must exist");
+    assert_eq!(
+        presets.len(),
+        13,
+        "all 13 built-in Basic presets must exist"
+    );
 
     // 1. Silence must stay exact digital zero with -120 dBFS analyzer readout
     let p_silence = presets[1].profile.clone(); // Deep Bass
@@ -284,28 +291,34 @@ fn verifies_complete_two_second_log_sweep_four_stage_stereo_test_and_noise_stabi
         gen.fill_interleaved_stereo(&mut stage_buf);
         let mut l_pk = 0.0_f32;
         let mut r_pk = 0.0_f32;
-        for f in stage_buf.chunks_exact(2) {
+        for f in stage_buf.as_chunks::<2>().0 {
             l_pk = l_pk.max(f[0].abs());
             r_pk = r_pk.max(f[1].abs());
         }
-        assert!(l_pk > 0.45 && r_pk < 1e-6, "Stage 0 (Left only): L={l_pk}, R={r_pk}");
+        assert!(
+            l_pk > 0.45 && r_pk < 1e-6,
+            "Stage 0 (Left only): L={l_pk}, R={r_pk}"
+        );
 
         // Stage 1 (1..2s): Right-only 660 Hz
         gen.fill_interleaved_stereo(&mut stage_buf);
         l_pk = 0.0;
         r_pk = 0.0;
-        for f in stage_buf.chunks_exact(2) {
+        for f in stage_buf.as_chunks::<2>().0 {
             l_pk = l_pk.max(f[0].abs());
             r_pk = r_pk.max(f[1].abs());
         }
-        assert!(r_pk > 0.45 && l_pk < 1e-6, "Stage 1 (Right only): L={l_pk}, R={r_pk}");
+        assert!(
+            r_pk > 0.45 && l_pk < 1e-6,
+            "Stage 1 (Right only): L={l_pk}, R={r_pk}"
+        );
 
         // Stage 2 (2..3s): In-phase Both (L == R)
         gen.fill_interleaved_stereo(&mut stage_buf);
         let mut dot = 0.0_f64;
         let mut e_l = 0.0_f64;
         let mut e_r = 0.0_f64;
-        for f in stage_buf.chunks_exact(2) {
+        for f in stage_buf.as_chunks::<2>().0 {
             dot += f64::from(f[0]) * f64::from(f[1]);
             e_l += f64::from(f[0]) * f64::from(f[0]);
             e_r += f64::from(f[1]) * f64::from(f[1]);
@@ -318,13 +331,16 @@ fn verifies_complete_two_second_log_sweep_four_stage_stereo_test_and_noise_stabi
         dot = 0.0;
         e_l = 0.0;
         e_r = 0.0;
-        for f in stage_buf.chunks_exact(2) {
+        for f in stage_buf.as_chunks::<2>().0 {
             dot += f64::from(f[0]) * f64::from(f[1]);
             e_l += f64::from(f[0]) * f64::from(f[0]);
             e_r += f64::from(f[1]) * f64::from(f[1]);
         }
         let corr_out = dot / (e_l * e_r).sqrt().max(1e-12);
-        assert!(corr_out < -0.99, "Stage 3 (Out-of-phase) correlation={corr_out}");
+        assert!(
+            corr_out < -0.99,
+            "Stage 3 (Out-of-phase) correlation={corr_out}"
+        );
     }
 
     // 3. Process the COMPLETE 2.0-second log sweep (96,000 frames @ 48 kHz, input -3.0 dBFS)
@@ -366,7 +382,12 @@ fn verifies_complete_two_second_log_sweep_four_stage_stereo_test_and_noise_stabi
                 gen.fill_interleaved_stereo(slice);
                 chain.process_interleaved_stereo(slice);
                 for &s in slice.iter() {
-                    assert!(s.is_finite(), "preset {} produced non-finite sample in {:?}", preset.name, kind);
+                    assert!(
+                        s.is_finite(),
+                        "preset {} produced non-finite sample in {:?}",
+                        preset.name,
+                        kind
+                    );
                     max_abs = max_abs.max(s.abs());
                 }
                 processed += take;
@@ -395,7 +416,8 @@ fn verifies_frame_processing_populates_live_chain_telemetry() {
     p.dsp.chain.compressor.attack_ms = 1.0;
 
     let meter = Arc::new(SharedChainMeter::new());
-    let mut proc = DspChainProcessor::from_profile_with_meter(&p, sr, Some(Arc::clone(&meter))).unwrap();
+    let mut proc =
+        DspChainProcessor::from_profile_with_meter(&p, sr, Some(Arc::clone(&meter))).unwrap();
     let mut gen = TestSignalGenerator::new(
         TestSignalConfig {
             kind: TestSignalKind::Sine,
@@ -427,8 +449,15 @@ fn verifies_frame_processing_populates_live_chain_telemetry() {
     let snap = meter.snapshot();
     assert!(snap.input_peak_dbfs[0] > -4.0 && snap.input_peak_dbfs[0] < -2.0);
     assert!(snap.output_peak_dbfs[0] <= -0.95);
-    assert!(snap.compressor_gr_db < -1.0, "expected real compressor GR, got {}", snap.compressor_gr_db);
-    assert!(snap.latency_frames > 0, "expected 5 ms limiter latency frames");
+    assert!(
+        snap.compressor_gr_db < -1.0,
+        "expected real compressor GR, got {}",
+        snap.compressor_gr_db
+    );
+    assert!(
+        snap.latency_frames > 0,
+        "expected 5 ms limiter latency frames"
+    );
 }
 
 #[test]

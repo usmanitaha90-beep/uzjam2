@@ -372,6 +372,6 @@ export function createDefaultBrowserWorkspace(): WorkspaceBundle {
     targets: createBuiltinTargets(),
     deviceBindings: [],
     dashboardLayouts: [],
-    preferences: { ...DEFAULT_PREFERENCES },
+    preferences: { ...DEFAULT_PREFERENCES, firstRunCompleted: true },
   };
 }

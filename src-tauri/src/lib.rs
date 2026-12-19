@@ -563,7 +563,11 @@ async fn dsp_self_test() -> Result<DspSelfTestReport, String> {
             items.push(DspSelfTestItem {
                 name: "5 ms Look-Ahead Limiter Ceiling (-1.0 dBFS)".into(),
                 passed: max_sample <= ceiling + 1e-5,
-                measured: format!("{:.2} dBFS ({} fr latency)", 20.0 * (max_sample.max(1e-9) as f64).log10(), proc.latency_frames()),
+                measured: format!(
+                    "{:.2} dBFS ({} fr latency)",
+                    20.0 * (max_sample.max(1e-9) as f64).log10(),
+                    proc.latency_frames()
+                ),
                 expected: "≤ -1.00 dBFS".into(),
             });
         }
@@ -597,7 +601,7 @@ async fn dsp_self_test() -> Result<DspSelfTestReport, String> {
             proc.process_interleaved_stereo(&mut buf);
             let mut l_pk = 0.0_f32;
             let mut r_pk = 0.0_f32;
-            for frame in buf[4800..].chunks_exact(2) {
+            for frame in buf[4800..].as_chunks::<2>().0 {
                 l_pk = l_pk.max(frame[0].abs());
                 r_pk = r_pk.max(frame[1].abs());
             }
@@ -1082,11 +1086,7 @@ async fn db_save_preferences(preferences: Value, state: State<'_, AppState>) -> 
 // ---------- Corsair XENEON EDGE Companion Multi-Window Commands ----------
 
 fn collect_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
-    let primary_pos = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|m| *m.position());
+    let primary_pos = app.primary_monitor().ok().flatten().map(|m| *m.position());
     let monitors = app.available_monitors().unwrap_or_default();
     monitors
         .into_iter()
@@ -1131,7 +1131,10 @@ fn get_edge_window_status(app: AppHandle) -> EdgeWindowStatus {
 }
 
 #[tauri::command]
-fn open_edge_window(app: AppHandle, request: EdgeLaunchRequest) -> Result<EdgeWindowStatus, String> {
+fn open_edge_window(
+    app: AppHandle,
+    request: EdgeLaunchRequest,
+) -> Result<EdgeWindowStatus, String> {
     let monitors = collect_monitors(&app);
     let target = request
         .monitor_index
@@ -1262,7 +1265,10 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "tray_bypass" => {
-                let _ = app.emit("uzjam:tray-action", serde_json::json!({ "type": "toggleBypass" }));
+                let _ = app.emit(
+                    "uzjam:tray-action",
+                    serde_json::json!({ "type": "toggleBypass" }),
+                );
             }
             "tray_edge" => {
                 if app.get_webview_window("edge").is_some() {

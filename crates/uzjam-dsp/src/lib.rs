@@ -2,7 +2,9 @@ pub mod chain;
 pub mod metering;
 pub mod signal_gen;
 
-pub use chain::{parse_wav_impulse_response, DspChainProcessor, DspChainTelemetry, SharedChainMeter};
+pub use chain::{
+    parse_wav_impulse_response, DspChainProcessor, DspChainTelemetry, SharedChainMeter,
+};
 pub use metering::{
     RealtimeAnalyzer, VisualizerSnapshot, ANALYZER_FFT_SIZE, ANALYZER_SPECTRUM_BINS,
     ANALYZER_WAVEFORM_FRAMES,
@@ -922,7 +924,10 @@ fn derive_smoothing_factor(
     Ok(fitting)
 }
 
-pub(crate) fn runtime_effective_filters(profile: &UzjamProfile, smoothing_factor: f64) -> Vec<EqFilter> {
+pub(crate) fn runtime_effective_filters(
+    profile: &UzjamProfile,
+    smoothing_factor: f64,
+) -> Vec<EqFilter> {
     profile
         .filters
         .iter()

@@ -51,7 +51,10 @@ fn make_preset(
         category: category.into(),
         description: description.into(),
         is_builtin: true,
-        is_favorite: matches!(id, "builtin-reference" | "builtin-deep-bass" | "builtin-vocal-clarity"),
+        is_favorite: matches!(
+            id,
+            "builtin-reference" | "builtin-deep-bass" | "builtin-vocal-clarity"
+        ),
         profile: UzjamProfile {
             schema_version: PROFILE_SCHEMA_VERSION,
             id: id.into(),

@@ -163,16 +163,15 @@ pub mod platform {
     };
     use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+        HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
-        VK_MEDIA_PREV_TRACK,
+        keybd_event, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
     };
 
     struct ComScope(bool);
@@ -288,11 +287,8 @@ pub mod platform {
         release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
         // IPolicyConfig slots 3..12 before SetDefaultEndpoint (slot 13)
         _reserved: [usize; 10],
-        set_default_endpoint: unsafe extern "system" fn(
-            *mut std::ffi::c_void,
-            PCWSTR,
-            i32,
-        ) -> windows::core::HRESULT,
+        set_default_endpoint:
+            unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR, i32) -> windows::core::HRESULT,
     }
 
     pub fn set_default_device(device_id: &str) -> Result<(), String> {
@@ -333,7 +329,10 @@ pub mod platform {
             for role in [eConsole.0, eMultimedia.0, eCommunications.0] {
                 let r = ((*vtbl).set_default_endpoint)(raw_ptr, PCWSTR(wide.as_ptr()), role);
                 if r.is_err() {
-                    last_err = Err(format!("SetDefaultEndpoint failed: {}", windows::core::Error::from(r)));
+                    last_err = Err(format!(
+                        "SetDefaultEndpoint failed: {}",
+                        windows::core::Error::from(r)
+                    ));
                 }
             }
             ((*vtbl).release)(raw_ptr);
@@ -556,7 +555,10 @@ pub mod platform {
                     .filter(|s| !s.is_empty())
                     .or_else(|| props.AlbumArtist().ok().map(|s| s.to_string()))
                     .unwrap_or_default();
-                let alb = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
+                let alb = props
+                    .AlbumTitle()
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
                 (t, a, alb)
             })
             .unwrap_or_default();
@@ -690,7 +692,10 @@ pub mod platform {
 
         let mut results = Vec::new();
         for (id, name, vendor, paths) in candidates {
-            let mut found = paths.iter().find(|p| Path::new(p).exists()).map(|s| s.to_string());
+            let mut found = paths
+                .iter()
+                .find(|p| Path::new(p).exists())
+                .map(|s| s.to_string());
             // Also scan C:\Program Files\Topping recursively 2 levels for TOPPING Tune executables
             if found.is_none() && id == "topping-tune" {
                 found = find_exe_in_dir(Path::new(r"C:\Program Files\Topping"), 2);
@@ -737,7 +742,15 @@ pub mod platform {
         let val_w = to_wide(RUN_VALUE_NAME);
         let mut hkey = HKEY::default();
         unsafe {
-            if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(key_w.as_ptr()), Some(0), KEY_READ, &mut hkey).is_err() {
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key_w.as_ptr()),
+                Some(0),
+                KEY_READ,
+                &mut hkey,
+            )
+            .is_err()
+            {
                 return false;
             }
             let mut size = 0u32;
@@ -823,8 +836,7 @@ pub mod platform {
 
     fn process_image_path(pid: u32) -> Option<String> {
         unsafe {
-            let handle: HANDLE =
-                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let handle: HANDLE = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
             let mut buf = vec![0u16; 1024];
             let mut len = buf.len() as u32;
             let ok = QueryFullProcessImageNameW(
@@ -897,7 +909,10 @@ pub mod platform {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 }
 

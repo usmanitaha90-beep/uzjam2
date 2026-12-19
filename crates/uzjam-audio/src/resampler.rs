@@ -167,7 +167,9 @@ mod tests {
         // frames every second through independent packet rounding.
         assert!((44_068..=44_072).contains(&(output.len() / 2)));
         assert!(output
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .all(|frame| (frame[0] + frame[1]).abs() < 1.0e-6));
     }
     #[test]

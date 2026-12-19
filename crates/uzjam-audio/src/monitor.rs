@@ -112,19 +112,22 @@ impl OutputMonitor {
         let bin_hz = f64::from(sample_rate.max(1)) / FFT_SIZE as f64;
         let spectrum_dbfs = (0..SPECTRUM_BINS)
             .map(|index| {
-                let center_freq =
-                    20.0 * 1000.0_f64.powf(index as f64 / (SPECTRUM_BINS - 1) as f64);
+                let center_freq = 20.0 * 1000.0_f64.powf(index as f64 / (SPECTRUM_BINS - 1) as f64);
                 if center_freq > nyquist {
                     return -120.0;
                 }
                 let lo_pos = (index as f64 - 0.5).max(0.0) / (SPECTRUM_BINS - 1) as f64;
-                let hi_pos =
-                    (index as f64 + 0.5).min((SPECTRUM_BINS - 1) as f64) / (SPECTRUM_BINS - 1) as f64;
+                let hi_pos = (index as f64 + 0.5).min((SPECTRUM_BINS - 1) as f64)
+                    / (SPECTRUM_BINS - 1) as f64;
                 let lo_freq = 20.0 * 1000.0_f64.powf(lo_pos);
                 let hi_freq = (20.0 * 1000.0_f64.powf(hi_pos)).min(nyquist);
                 let center_bin = (center_freq / bin_hz).round() as usize;
-                let lo_bin = ((lo_freq / bin_hz).floor() as usize).min(center_bin).min(max_bin);
-                let hi_bin = ((hi_freq / bin_hz).ceil() as usize).max(center_bin).min(max_bin);
+                let lo_bin = ((lo_freq / bin_hz).floor() as usize)
+                    .min(center_bin)
+                    .min(max_bin);
+                let hi_bin = ((hi_freq / bin_hz).ceil() as usize)
+                    .max(center_bin)
+                    .min(max_bin);
                 let peak_power = powers[lo_bin..=hi_bin]
                     .iter()
                     .copied()

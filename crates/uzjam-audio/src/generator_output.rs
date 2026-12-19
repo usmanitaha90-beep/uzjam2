@@ -43,7 +43,9 @@ impl WasapiSignalGeneratorStream {
                 None => enumerator
                     .get_default_device(&Direction::Render)
                     .map_err(|e| {
-                        AudioError::DeviceNotFound(format!("Default playback device unavailable: {e}"))
+                        AudioError::DeviceNotFound(format!(
+                            "Default playback device unavailable: {e}"
+                        ))
                     })?,
             };
             let client = device
@@ -79,7 +81,9 @@ impl WasapiSignalGeneratorStream {
                     w_stop,
                 );
             })
-            .map_err(|e| AudioError::StreamFailure(format!("Could not spawn generator thread: {e}")))?;
+            .map_err(|e| {
+                AudioError::StreamFailure(format!("Could not spawn generator thread: {e}"))
+            })?;
 
         Ok(Self {
             stop_flag,
@@ -141,14 +145,7 @@ fn render_signal_loop(
         .get_iaudioclient()
         .map_err(|e| AudioError::StreamFailure(format!("IAudioClient failed: {e}")))?;
 
-    let format = WaveFormat::new(
-        32,
-        32,
-        &SampleType::Float,
-        sample_rate_hz as usize,
-        2,
-        None,
-    );
+    let format = WaveFormat::new(32, 32, &SampleType::Float, sample_rate_hz as usize, 2, None);
     let mode = StreamMode::EventsShared {
         autoconvert: true,
         buffer_duration_hns: 200_000, // 20 ms low-latency shared buffer
@@ -168,10 +165,7 @@ fn render_signal_loop(
         .get_audiorenderclient()
         .map_err(|e| AudioError::StreamFailure(format!("IAudioRenderClient failed: {e}")))?;
 
-    let initial_cfg = shared_cfg
-        .lock()
-        .map(|g| *g)
-        .unwrap_or_default();
+    let initial_cfg = shared_cfg.lock().map(|g| *g).unwrap_or_default();
     let mut generator = TestSignalGenerator::new(initial_cfg, f64::from(sample_rate_hz));
     let mut pcm = vec![0.0_f32; buffer_frames * 2];
 
@@ -202,7 +196,10 @@ fn render_signal_loop(
         processor.process(slice, 2);
         analyzer.push_interleaved(slice, 2);
         let bytes: &[u8] = cast_slice(slice);
-        if render_client.write_to_device(available, bytes, None).is_err() {
+        if render_client
+            .write_to_device(available, bytes, None)
+            .is_err()
+        {
             break;
         }
     }

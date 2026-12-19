@@ -240,10 +240,11 @@ impl RealtimeAnalyzer {
                 self.lufs_blocks[(idx as usize) % 30].store(block_ms.to_bits(), Ordering::Relaxed);
                 // Absolute gate at -70 LUFS (linear power ~ 1.17e-7)
                 if f64::from(block_ms) > 1.2e-7 {
-                    let prev_int =
-                        f64::from_bits(self.lufs_integrated_sum.load(Ordering::Relaxed));
-                    self.lufs_integrated_sum
-                        .store((prev_int + f64::from(block_ms)).to_bits(), Ordering::Relaxed);
+                    let prev_int = f64::from_bits(self.lufs_integrated_sum.load(Ordering::Relaxed));
+                    self.lufs_integrated_sum.store(
+                        (prev_int + f64::from(block_ms)).to_bits(),
+                        Ordering::Relaxed,
+                    );
                     self.lufs_integrated_blocks.fetch_add(1, Ordering::Relaxed);
                 }
                 lufs_sum = 0.0;
@@ -263,8 +264,8 @@ impl RealtimeAnalyzer {
             );
             self.peak_dbfs[ch].store(linear_to_db(peaks[ch]).to_bits(), Ordering::Relaxed);
             self.vu_env[ch].store((vu[ch] as f32).to_bits(), Ordering::Relaxed);
-            for k in 0..4 {
-                self.kw_state[ch][k].store(kw[ch][k].to_bits(), Ordering::Relaxed);
+            for (k, &val) in kw[ch].iter().enumerate() {
+                self.kw_state[ch][k].store(val.to_bits(), Ordering::Relaxed);
             }
         }
         self.lufs_accum_sum
@@ -299,12 +300,8 @@ impl RealtimeAnalyzer {
         let mut sum_rr = 0.0_f64;
         for i in 0..corr_len {
             let pos = end.wrapping_sub((corr_len - i) as u64) as usize % ANALYZER_FFT_SIZE;
-            let l = f64::from(f32::from_bits(
-                self.samples[0][pos].load(Ordering::Relaxed),
-            ));
-            let r = f64::from(f32::from_bits(
-                self.samples[1][pos].load(Ordering::Relaxed),
-            ));
+            let l = f64::from(f32::from_bits(self.samples[0][pos].load(Ordering::Relaxed)));
+            let r = f64::from(f32::from_bits(self.samples[1][pos].load(Ordering::Relaxed)));
             sum_lr += l * r;
             sum_ll += l * l;
             sum_rr += r * r;
@@ -328,11 +325,13 @@ impl RealtimeAnalyzer {
         if search_window > ANALYZER_WAVEFORM_FRAMES + 4 {
             let max_start = search_window - ANALYZER_WAVEFORM_FRAMES;
             let mut prev = f32::from_bits(
-                self.samples[0][end.wrapping_sub(search_window as u64) as usize % ANALYZER_FFT_SIZE]
+                self.samples[0]
+                    [end.wrapping_sub(search_window as u64) as usize % ANALYZER_FFT_SIZE]
                     .load(Ordering::Relaxed),
             );
             for offset in 1..max_start {
-                let idx = end.wrapping_sub((search_window - offset) as u64) as usize % ANALYZER_FFT_SIZE;
+                let idx =
+                    end.wrapping_sub((search_window - offset) as u64) as usize % ANALYZER_FFT_SIZE;
                 let cur = f32::from_bits(self.samples[0][idx].load(Ordering::Relaxed));
                 if prev <= 0.0 && cur > 0.0 {
                     trigger_offset = offset;
@@ -360,11 +359,10 @@ impl RealtimeAnalyzer {
                 .enumerate()
                 .skip(ANALYZER_FFT_SIZE - available)
             {
-                let abs_pos = end.wrapping_sub((ANALYZER_FFT_SIZE - idx) as u64) as usize
-                    % ANALYZER_FFT_SIZE;
+                let abs_pos =
+                    end.wrapping_sub((ANALYZER_FFT_SIZE - idx) as u64) as usize % ANALYZER_FFT_SIZE;
                 let value = f32::from_bits(self.samples[ch][abs_pos].load(Ordering::Relaxed));
-                let window =
-                    0.5 - 0.5 * (TAU * idx as f64 / (ANALYZER_FFT_SIZE - 1) as f64).cos();
+                let window = 0.5 - 0.5 * (TAU * idx as f64 / (ANALYZER_FFT_SIZE - 1) as f64).cos();
                 *slot = f64::from(value) * window;
             }
             radix2_fft(&mut real, &mut imag);
@@ -488,7 +486,7 @@ fn power_to_lufs(mean_square: f64) -> f32 {
 /// ITU-R BS.1770-4 K-weighting coefficients `[b0, b1, b2, a1, a2]` computed dynamically for any sample rate.
 fn k_weighting_coefficients(fs: f64) -> ([f64; 5], [f64; 5]) {
     // Stage 1: Acoustic head-effects high-shelf (+4 dB @ 1681.97 Hz, Q = 0.707175)
-    let f0 = 1681.974_450_955_533;
+    let f0 = 1_681.974_450_955_533;
     let g_db = 3.999_843_853_973_347;
     let q = 0.707_175_236_955_419_6;
     let k = (std::f64::consts::PI * f0 / fs).tan();

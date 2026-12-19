@@ -905,7 +905,7 @@ export const EqualizerView: React.FC = () => {
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                 <RotaryKnob
                   label="PREAMP"
-                  value={Math.max(-24, Math.min(12, profile.dsp.preampDb))}
+                  value={profile.dsp.preampDb}
                   min={-24}
                   max={12}
                   bipolar
@@ -1355,7 +1355,7 @@ export const EqualizerView: React.FC = () => {
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                       <RotaryKnob
                         label="FREQ"
-                        value={Math.max(20, Math.min(20000, selectedFilter.frequencyHz))}
+                        value={selectedFilter.frequencyHz}
                         min={20}
                         max={20000}
                         step={1}
@@ -1384,7 +1384,7 @@ export const EqualizerView: React.FC = () => {
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                       <RotaryKnob
                         label="GAIN"
-                        value={Math.max(-24, Math.min(24, selectedFilter.gainDb))}
+                        value={selectedFilter.gainDb}
                         min={-24}
                         max={24}
                         step={0.1}
@@ -1411,7 +1411,7 @@ export const EqualizerView: React.FC = () => {
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                       <RotaryKnob
                         label="Q FACTOR"
-                        value={Math.max(0.1, Math.min(20, selectedFilter.q))}
+                        value={selectedFilter.q}
                         min={0.1}
                         max={20}
                         step={0.05}
@@ -1439,7 +1439,7 @@ export const EqualizerView: React.FC = () => {
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
                       <RotaryKnob
                         label="PREAMP"
-                        value={Math.max(-24, Math.min(12, profile.dsp.preampDb))}
+                        value={profile.dsp.preampDb}
                         min={-24}
                         max={12}
                         bipolar

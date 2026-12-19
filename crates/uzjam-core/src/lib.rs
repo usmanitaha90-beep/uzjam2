@@ -8,7 +8,7 @@ pub use autoeq::{
     parse_equalizer_apo,
 };
 pub use dsp_chain::{
-    BassEnhancerConfig, BasicToneSpec, ChannelRoutingConfig, CompressorConfig, ConvolutionConfig,
+    BasicToneSpec, BassEnhancerConfig, ChannelRoutingConfig, CompressorConfig, ConvolutionConfig,
     CrossfeedConfig, DspChainConfig, DspModuleId, GraphicEqConfig, LoudnessCompConfig,
     StereoWidthConfig, BASIC_TONE_SPECS, GRAPHIC_EQ_FREQUENCIES_HZ,
 };

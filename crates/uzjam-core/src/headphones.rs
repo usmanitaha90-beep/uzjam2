@@ -80,7 +80,10 @@ pub fn smooth_curve(points: &[CurvePoint], mode: SmoothingMode) -> Vec<CurvePoin
         return points.to_vec();
     }
     let half_oct = frac * 0.5;
-    let logs: Vec<f64> = points.iter().map(|p| p.frequency_hz.max(1.0).log2()).collect();
+    let logs: Vec<f64> = points
+        .iter()
+        .map(|p| p.frequency_hz.max(1.0).log2())
+        .collect();
 
     points
         .iter()
@@ -152,7 +155,7 @@ pub fn parse_frequency_response_text(
         {
             continue;
         }
-        let cleaned = trimmed.replace(',', " ").replace(';', " ");
+        let cleaned = trimmed.replace([',', ';'], " ");
         let cols: Vec<f64> = cleaned
             .split_whitespace()
             .filter_map(|s| s.parse::<f64>().ok())
@@ -170,9 +173,7 @@ pub fn parse_frequency_response_text(
     }
 
     if points.len() < 8 {
-        return Err(
-            "Measurement file needs at least 8 valid (frequency_hz, db) data rows.".into(),
-        );
+        return Err("Measurement file needs at least 8 valid (frequency_hz, db) data rows.".into());
     }
     points.sort_by(|a, b| a.frequency_hz.total_cmp(&b.frequency_hz));
 
@@ -204,76 +205,217 @@ pub fn builtin_target_curves() -> Vec<TargetCurve> {
             id: "harman-oe-2018".into(),
             name: "Harman Over-Ear (2018)".into(),
             category: "Over-Ear".into(),
-            description: "Published Harman AE/OE 2018 preference target normalized to 1 kHz.".into(),
+            description: "Published Harman AE/OE 2018 preference target normalized to 1 kHz."
+                .into(),
             source: "Harman Research (AE/OE 2018 reference curve)".into(),
             is_custom: false,
             points: vec![
-                CurvePoint { frequency_hz: 20.0, db: 5.5 },
-                CurvePoint { frequency_hz: 32.0, db: 6.3 },
-                CurvePoint { frequency_hz: 50.0, db: 6.0 },
-                CurvePoint { frequency_hz: 80.0, db: 4.5 },
-                CurvePoint { frequency_hz: 125.0, db: 2.3 },
-                CurvePoint { frequency_hz: 200.0, db: 0.4 },
-                CurvePoint { frequency_hz: 315.0, db: 0.0 },
-                CurvePoint { frequency_hz: 500.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1500.0, db: 1.5 },
-                CurvePoint { frequency_hz: 2000.0, db: 4.2 },
-                CurvePoint { frequency_hz: 3000.0, db: 7.4 },
-                CurvePoint { frequency_hz: 4000.0, db: 6.1 },
-                CurvePoint { frequency_hz: 6000.0, db: 3.5 },
-                CurvePoint { frequency_hz: 8000.0, db: 1.5 },
-                CurvePoint { frequency_hz: 10000.0, db: -0.5 },
-                CurvePoint { frequency_hz: 12500.0, db: -2.0 },
-                CurvePoint { frequency_hz: 16000.0, db: -4.2 },
-                CurvePoint { frequency_hz: 20000.0, db: -6.8 },
+                CurvePoint {
+                    frequency_hz: 20.0,
+                    db: 5.5,
+                },
+                CurvePoint {
+                    frequency_hz: 32.0,
+                    db: 6.3,
+                },
+                CurvePoint {
+                    frequency_hz: 50.0,
+                    db: 6.0,
+                },
+                CurvePoint {
+                    frequency_hz: 80.0,
+                    db: 4.5,
+                },
+                CurvePoint {
+                    frequency_hz: 125.0,
+                    db: 2.3,
+                },
+                CurvePoint {
+                    frequency_hz: 200.0,
+                    db: 0.4,
+                },
+                CurvePoint {
+                    frequency_hz: 315.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 500.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1500.0,
+                    db: 1.5,
+                },
+                CurvePoint {
+                    frequency_hz: 2000.0,
+                    db: 4.2,
+                },
+                CurvePoint {
+                    frequency_hz: 3000.0,
+                    db: 7.4,
+                },
+                CurvePoint {
+                    frequency_hz: 4000.0,
+                    db: 6.1,
+                },
+                CurvePoint {
+                    frequency_hz: 6000.0,
+                    db: 3.5,
+                },
+                CurvePoint {
+                    frequency_hz: 8000.0,
+                    db: 1.5,
+                },
+                CurvePoint {
+                    frequency_hz: 10000.0,
+                    db: -0.5,
+                },
+                CurvePoint {
+                    frequency_hz: 12500.0,
+                    db: -2.0,
+                },
+                CurvePoint {
+                    frequency_hz: 16000.0,
+                    db: -4.2,
+                },
+                CurvePoint {
+                    frequency_hz: 20000.0,
+                    db: -6.8,
+                },
             ],
         },
         TargetCurve {
             id: "harman-ie-2019".into(),
             name: "Harman In-Ear (2019)".into(),
             category: "In-Ear".into(),
-            description: "Harman IE 2019 preference curve for in-ear monitors normalized to 1 kHz.".into(),
+            description: "Harman IE 2019 preference curve for in-ear monitors normalized to 1 kHz."
+                .into(),
             source: "Harman Research (IE 2019 reference curve)".into(),
             is_custom: false,
             points: vec![
-                CurvePoint { frequency_hz: 20.0, db: 8.8 },
-                CurvePoint { frequency_hz: 40.0, db: 9.2 },
-                CurvePoint { frequency_hz: 80.0, db: 6.4 },
-                CurvePoint { frequency_hz: 150.0, db: 2.6 },
-                CurvePoint { frequency_hz: 250.0, db: 0.6 },
-                CurvePoint { frequency_hz: 500.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 2000.0, db: 4.8 },
-                CurvePoint { frequency_hz: 3000.0, db: 9.5 },
-                CurvePoint { frequency_hz: 4500.0, db: 8.1 },
-                CurvePoint { frequency_hz: 6500.0, db: 4.8 },
-                CurvePoint { frequency_hz: 8000.0, db: 2.2 },
-                CurvePoint { frequency_hz: 10000.0, db: -0.8 },
-                CurvePoint { frequency_hz: 16000.0, db: -5.5 },
-                CurvePoint { frequency_hz: 20000.0, db: -9.0 },
+                CurvePoint {
+                    frequency_hz: 20.0,
+                    db: 8.8,
+                },
+                CurvePoint {
+                    frequency_hz: 40.0,
+                    db: 9.2,
+                },
+                CurvePoint {
+                    frequency_hz: 80.0,
+                    db: 6.4,
+                },
+                CurvePoint {
+                    frequency_hz: 150.0,
+                    db: 2.6,
+                },
+                CurvePoint {
+                    frequency_hz: 250.0,
+                    db: 0.6,
+                },
+                CurvePoint {
+                    frequency_hz: 500.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 2000.0,
+                    db: 4.8,
+                },
+                CurvePoint {
+                    frequency_hz: 3000.0,
+                    db: 9.5,
+                },
+                CurvePoint {
+                    frequency_hz: 4500.0,
+                    db: 8.1,
+                },
+                CurvePoint {
+                    frequency_hz: 6500.0,
+                    db: 4.8,
+                },
+                CurvePoint {
+                    frequency_hz: 8000.0,
+                    db: 2.2,
+                },
+                CurvePoint {
+                    frequency_hz: 10000.0,
+                    db: -0.8,
+                },
+                CurvePoint {
+                    frequency_hz: 16000.0,
+                    db: -5.5,
+                },
+                CurvePoint {
+                    frequency_hz: 20000.0,
+                    db: -9.0,
+                },
             ],
         },
         TargetCurve {
             id: "diffuse-field".into(),
             name: "Diffuse Field (Reference)".into(),
             category: "Studio".into(),
-            description: "Neutral diffuse-field acoustic reference curve with gentle studio tilt.".into(),
+            description: "Neutral diffuse-field acoustic reference curve with gentle studio tilt."
+                .into(),
             source: "ISO 11904 / Diffuse-Field acoustic model".into(),
             is_custom: false,
             points: vec![
-                CurvePoint { frequency_hz: 20.0, db: 0.0 },
-                CurvePoint { frequency_hz: 100.0, db: 0.0 },
-                CurvePoint { frequency_hz: 500.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 2000.0, db: 3.5 },
-                CurvePoint { frequency_hz: 3000.0, db: 8.2 },
-                CurvePoint { frequency_hz: 4000.0, db: 7.0 },
-                CurvePoint { frequency_hz: 6000.0, db: 4.2 },
-                CurvePoint { frequency_hz: 8000.0, db: 2.8 },
-                CurvePoint { frequency_hz: 10000.0, db: 0.8 },
-                CurvePoint { frequency_hz: 16000.0, db: -2.5 },
-                CurvePoint { frequency_hz: 20000.0, db: -5.0 },
+                CurvePoint {
+                    frequency_hz: 20.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 100.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 500.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 2000.0,
+                    db: 3.5,
+                },
+                CurvePoint {
+                    frequency_hz: 3000.0,
+                    db: 8.2,
+                },
+                CurvePoint {
+                    frequency_hz: 4000.0,
+                    db: 7.0,
+                },
+                CurvePoint {
+                    frequency_hz: 6000.0,
+                    db: 4.2,
+                },
+                CurvePoint {
+                    frequency_hz: 8000.0,
+                    db: 2.8,
+                },
+                CurvePoint {
+                    frequency_hz: 10000.0,
+                    db: 0.8,
+                },
+                CurvePoint {
+                    frequency_hz: 16000.0,
+                    db: -2.5,
+                },
+                CurvePoint {
+                    frequency_hz: 20000.0,
+                    db: -5.0,
+                },
             ],
         },
         TargetCurve {
@@ -284,34 +426,89 @@ pub fn builtin_target_curves() -> Vec<TargetCurve> {
             source: "Mathematical unity reference".into(),
             is_custom: false,
             points: vec![
-                CurvePoint { frequency_hz: 20.0, db: 0.0 },
-                CurvePoint { frequency_hz: 100.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 10000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 20000.0, db: 0.0 },
+                CurvePoint {
+                    frequency_hz: 20.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 100.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 10000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 20000.0,
+                    db: 0.0,
+                },
             ],
         },
         TargetCurve {
             id: "bass-enhanced".into(),
             name: "Bass-Enhanced Studio".into(),
             category: "Musical".into(),
-            description: "Harman-inspired curve with an additional +4 dB sub-bass shelf below 110 Hz.".into(),
+            description:
+                "Harman-inspired curve with an additional +4 dB sub-bass shelf below 110 Hz.".into(),
             source: "UZjam reference curve (Harman OE + low-end shelf)".into(),
             is_custom: false,
             points: vec![
-                CurvePoint { frequency_hz: 20.0, db: 9.5 },
-                CurvePoint { frequency_hz: 40.0, db: 9.8 },
-                CurvePoint { frequency_hz: 80.0, db: 7.4 },
-                CurvePoint { frequency_hz: 125.0, db: 4.1 },
-                CurvePoint { frequency_hz: 200.0, db: 1.2 },
-                CurvePoint { frequency_hz: 400.0, db: 0.0 },
-                CurvePoint { frequency_hz: 1000.0, db: 0.0 },
-                CurvePoint { frequency_hz: 2000.0, db: 4.0 },
-                CurvePoint { frequency_hz: 3000.0, db: 7.2 },
-                CurvePoint { frequency_hz: 4000.0, db: 5.9 },
-                CurvePoint { frequency_hz: 8000.0, db: 1.5 },
-                CurvePoint { frequency_hz: 12500.0, db: -1.8 },
-                CurvePoint { frequency_hz: 20000.0, db: -6.5 },
+                CurvePoint {
+                    frequency_hz: 20.0,
+                    db: 9.5,
+                },
+                CurvePoint {
+                    frequency_hz: 40.0,
+                    db: 9.8,
+                },
+                CurvePoint {
+                    frequency_hz: 80.0,
+                    db: 7.4,
+                },
+                CurvePoint {
+                    frequency_hz: 125.0,
+                    db: 4.1,
+                },
+                CurvePoint {
+                    frequency_hz: 200.0,
+                    db: 1.2,
+                },
+                CurvePoint {
+                    frequency_hz: 400.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 1000.0,
+                    db: 0.0,
+                },
+                CurvePoint {
+                    frequency_hz: 2000.0,
+                    db: 4.0,
+                },
+                CurvePoint {
+                    frequency_hz: 3000.0,
+                    db: 7.2,
+                },
+                CurvePoint {
+                    frequency_hz: 4000.0,
+                    db: 5.9,
+                },
+                CurvePoint {
+                    frequency_hz: 8000.0,
+                    db: 1.5,
+                },
+                CurvePoint {
+                    frequency_hz: 12500.0,
+                    db: -1.8,
+                },
+                CurvePoint {
+                    frequency_hz: 20000.0,
+                    db: -6.5,
+                },
             ],
         },
     ]

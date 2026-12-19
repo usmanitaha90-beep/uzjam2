@@ -244,8 +244,8 @@ pub fn export_equalizer_apo_effective(
 
         let mut filter_num = 1usize;
         for filter in group {
-            let active = filter.enabled
-                && audition_filter_id.map_or(true, |solo_id| solo_id == filter.id);
+            let active =
+                filter.enabled && audition_filter_id.is_none_or(|solo_id| solo_id == filter.id);
             let state = if active { "ON" } else { "OFF" };
             let eff_gain = if filter.gain_db > 0.0 {
                 filter.gain_db * factor
@@ -307,7 +307,10 @@ pub fn export_equalizer_apo_effective(
             let bal = routing.balance.clamp(-1.0, 1.0);
             let left_gain = if bal > 0.0 { 1.0 - bal } else { 1.0 };
             let right_gain = if bal < 0.0 { 1.0 + bal } else { 1.0 };
-            out.push_str(&format!("Copy: L={:.4}*L R={:.4}*R\n", left_gain, right_gain));
+            out.push_str(&format!(
+                "Copy: L={:.4}*L R={:.4}*R\n",
+                left_gain, right_gain
+            ));
         }
         if routing.left_delay_ms > 0.01 {
             out.push_str("Channel: L\n");

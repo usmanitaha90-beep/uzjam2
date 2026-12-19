@@ -178,6 +178,7 @@ export const DashboardView: React.FC = () => {
                   className="uz-select"
                   style={{ width: "100%" }}
                   aria-label="Active audio output device"
+                  disabled={!isDesktop}
                   value={activeOutput?.id || ""}
                   onChange={(e) => e.target.value && void switchDefaultOutput(e.target.value)}
                 >
@@ -187,7 +188,9 @@ export const DashboardView: React.FC = () => {
                       {dev.name}
                     </option>
                   ))}
-                  {!inventory?.outputDevices.length && <option value="">Windows Default Audio</option>}
+                  {!inventory?.outputDevices.length && (
+                    <option value="">{isDesktop ? "Windows Default Audio" : "Browser Web Audio Output"}</option>
+                  )}
                 </select>
                 <div style={{ display: "flex", gap: 6 }}>
                   <button

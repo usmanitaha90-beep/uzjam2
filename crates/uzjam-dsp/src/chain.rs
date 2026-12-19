@@ -386,8 +386,12 @@ impl LoudnessStage {
         if !self.enabled {
             return (left, right);
         }
-        let l = self.high_l.process(self.low_l.process(left, self.low_c), self.high_c);
-        let r = self.high_r.process(self.low_r.process(right, self.low_c), self.high_c);
+        let l = self
+            .high_l
+            .process(self.low_l.process(left, self.low_c), self.high_c);
+        let r = self
+            .high_r
+            .process(self.low_r.process(right, self.low_c), self.high_c);
         (l, r)
     }
 }
@@ -472,10 +476,7 @@ struct ConvolutionStage {
 impl ConvolutionStage {
     fn new(cfg: &ConvolutionConfig) -> Self {
         let mut taps_l = cfg.impulse_left.clone().unwrap_or_default();
-        let mut taps_r = cfg
-            .impulse_right
-            .clone()
-            .unwrap_or_else(|| taps_l.clone());
+        let mut taps_r = cfg.impulse_right.clone().unwrap_or_else(|| taps_l.clone());
         taps_l.truncate(MAX_CONVOLUTION_TAPS);
         taps_r.truncate(MAX_CONVOLUTION_TAPS);
         let len = taps_l.len().max(taps_r.len());
@@ -557,8 +558,10 @@ impl ChannelRoutingStage {
         } else {
             1.0
         };
-        let delay_l_frames = (cfg.left_delay_ms.clamp(0.0, MAX_DELAY_MS) * sr / 1000.0).round() as usize;
-        let delay_r_frames = (cfg.right_delay_ms.clamp(0.0, MAX_DELAY_MS) * sr / 1000.0).round() as usize;
+        let delay_l_frames =
+            (cfg.left_delay_ms.clamp(0.0, MAX_DELAY_MS) * sr / 1000.0).round() as usize;
+        let delay_r_frames =
+            (cfg.right_delay_ms.clamp(0.0, MAX_DELAY_MS) * sr / 1000.0).round() as usize;
         Self {
             enabled: cfg.enabled && !cfg.is_neutral(),
             left_gain,
@@ -837,14 +840,19 @@ pub fn parse_wav_impulse_response(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, u
 
     while offset + 8 <= bytes.len() {
         let chunk_id = &bytes[offset..offset + 4];
-        let chunk_size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let chunk_size =
+            u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
         let data_start = offset + 8;
         let data_end = (data_start + chunk_size).min(bytes.len());
         if chunk_id == b"fmt " && chunk_size >= 16 {
-            audio_format = u16::from_le_bytes(bytes[data_start..data_start + 2].try_into().unwrap());
-            channels = u16::from_le_bytes(bytes[data_start + 2..data_start + 4].try_into().unwrap());
-            sample_rate = u32::from_le_bytes(bytes[data_start + 4..data_start + 8].try_into().unwrap());
-            bits_per_sample = u16::from_le_bytes(bytes[data_start + 14..data_start + 16].try_into().unwrap());
+            audio_format =
+                u16::from_le_bytes(bytes[data_start..data_start + 2].try_into().unwrap());
+            channels =
+                u16::from_le_bytes(bytes[data_start + 2..data_start + 4].try_into().unwrap());
+            sample_rate =
+                u32::from_le_bytes(bytes[data_start + 4..data_start + 8].try_into().unwrap());
+            bits_per_sample =
+                u16::from_le_bytes(bytes[data_start + 14..data_start + 16].try_into().unwrap());
         } else if chunk_id == b"data" {
             data_slice = Some(&bytes[data_start..data_end]);
         }
@@ -853,7 +861,9 @@ pub fn parse_wav_impulse_response(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, u
 
     let data = data_slice.ok_or_else(|| "WAV file has no audio data chunk.".to_string())?;
     if channels == 0 || channels > 2 {
-        return Err(format!("Impulse response must be mono or stereo (got {channels} channels)."));
+        return Err(format!(
+            "Impulse response must be mono or stereo (got {channels} channels)."
+        ));
     }
 
     let bytes_per_sample = (bits_per_sample / 8) as usize;
@@ -992,7 +1002,10 @@ mod tests {
                 right_peak = right_peak.max(r.abs());
             }
         }
-        assert!(right_peak > 0.1, "expected audible crossfeed on right channel, got {right_peak}");
+        assert!(
+            right_peak > 0.1,
+            "expected audible crossfeed on right channel, got {right_peak}"
+        );
     }
 
     #[test]
@@ -1004,7 +1017,12 @@ mod tests {
         p.dsp.chain.convolution.impulse_right = Some(vec![0.0, 0.25, 0.0]);
         let mut proc = DspChainProcessor::from_profile(&p, 48_000.0).unwrap();
         let outs: Vec<(f32, f32)> = (0..5)
-            .map(|i| proc.process_stereo_frame(if i == 0 { 1.0 } else { 0.0 }, if i == 0 { 1.0 } else { 0.0 }))
+            .map(|i| {
+                proc.process_stereo_frame(
+                    if i == 0 { 1.0 } else { 0.0 },
+                    if i == 0 { 1.0 } else { 0.0 },
+                )
+            })
             .collect();
         assert!((outs[2].0 - 0.5).abs() < 1e-6);
         assert!((outs[1].1 - 0.25).abs() < 1e-6);
@@ -1025,6 +1043,9 @@ mod tests {
             }
         }
         let gain_db = 20.0 * (peak as f64 / 0.25).log10();
-        assert!((gain_db - 6.0).abs() < 0.15, "expected ~+6 dB, got {gain_db}");
+        assert!(
+            (gain_db - 6.0).abs() < 0.15,
+            "expected ~+6 dB, got {gain_db}"
+        );
     }
 }

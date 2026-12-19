@@ -41,7 +41,9 @@ fn detect_config_dir() -> Option<PathBuf> {
         PathBuf::from(r"C:\Program Files\EqualizerAPO\config"),
         PathBuf::from(r"C:\Program Files (x86)\EqualizerAPO\config"),
     ];
-    candidates.into_iter().find(|p| p.join("config.txt").exists())
+    candidates
+        .into_iter()
+        .find(|p| p.join("config.txt").exists())
 }
 
 pub fn status() -> EqualizerApoStatus {
@@ -111,7 +113,9 @@ pub fn connect(
     device_selector: Option<&str>,
 ) -> Result<EqualizerApoStatus, String> {
     let Some(dir) = detect_config_dir() else {
-        return Err("Equalizer APO is not installed in C:\\Program Files\\EqualizerAPO\\config.".into());
+        return Err(
+            "Equalizer APO is not installed in C:\\Program Files\\EqualizerAPO\\config.".into(),
+        );
     };
     let config_path = dir.join("config.txt");
     let backup_path = dir.join(BACKUP_FILENAME);
@@ -125,7 +129,13 @@ pub fn connect(
         })?;
     }
 
-    write_active_file(&dir, profile, sample_rate_hz, audition_filter_id, device_selector)?;
+    write_active_file(
+        &dir,
+        profile,
+        sample_rate_hz,
+        audition_filter_id,
+        device_selector,
+    )?;
 
     let already_linked = existing
         .lines()
@@ -136,7 +146,9 @@ pub fn connect(
         if !updated.is_empty() && !updated.ends_with('\n') {
             updated.push_str("\r\n");
         }
-        updated.push_str("# Managed by UZjam 2.0 (remove or click Disconnect in UZjam to disable)\r\n");
+        updated.push_str(
+            "# Managed by UZjam 2.0 (remove or click Disconnect in UZjam to disable)\r\n",
+        );
         updated.push_str(INCLUDE_LINE);
         updated.push_str("\r\n");
         atomic_write(&config_path, &updated).map_err(|e| {
@@ -161,7 +173,13 @@ pub fn sync(
         return Ok(current);
     };
     if current.linked {
-        write_active_file(&dir, profile, sample_rate_hz, audition_filter_id, device_selector)?;
+        write_active_file(
+            &dir,
+            profile,
+            sample_rate_hz,
+            audition_filter_id,
+            device_selector,
+        )?;
     }
     Ok(status_for_profile(Some(profile)))
 }
@@ -191,7 +209,10 @@ pub fn disconnect() -> Result<EqualizerApoStatus, String> {
         .map_err(|e| format!("Could not update config.txt on disconnect: {e}"))?;
 
     if active_path.exists() {
-        let _ = atomic_write(&active_path, "# UZjam 2.0 disconnected\r\nPreamp: 0.00 dB\r\n");
+        let _ = atomic_write(
+            &active_path,
+            "# UZjam 2.0 disconnected\r\nPreamp: 0.00 dB\r\n",
+        );
     }
     Ok(status())
 }

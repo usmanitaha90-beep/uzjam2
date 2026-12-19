@@ -54,7 +54,7 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
     return Math.round(clamped / step) * step;
   };
 
-  const norm = (value - min) / Math.max(1e-9, max - min);
+  const norm = Math.min(1, Math.max(0, (value - min) / Math.max(1e-9, max - min)));
   const angle = START_ANGLE + norm * (END_ANGLE - START_ANGLE);
   const zeroNorm = (0 - min) / Math.max(1e-9, max - min);
   const zeroAngle = START_ANGLE + Math.min(1, Math.max(0, zeroNorm)) * (END_ANGLE - START_ANGLE);

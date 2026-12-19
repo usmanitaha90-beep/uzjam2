@@ -126,10 +126,14 @@ fn capture_session(
         Some(id) => enumerator
             .get_device(id)
             .or_else(|_| enumerator.get_default_device(&Direction::Render))
-            .map_err(|e| AudioError::DeviceNotFound(format!("Loopback endpoint unavailable: {e}")))?,
+            .map_err(|e| {
+                AudioError::DeviceNotFound(format!("Loopback endpoint unavailable: {e}"))
+            })?,
         None => enumerator
             .get_default_device(&Direction::Render)
-            .map_err(|e| AudioError::DeviceNotFound(format!("Default render endpoint unavailable: {e}")))?,
+            .map_err(|e| {
+                AudioError::DeviceNotFound(format!("Default render endpoint unavailable: {e}"))
+            })?,
     };
 
     let dev_id = device.get_id().ok();
