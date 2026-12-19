@@ -1,117 +1,57 @@
-# UZjam P0 architecture
+# UZjam 2.0 Architecture
 
-## Runtime shape
+## Modular Layer Separation
 
-```text
-Existing V2 UI
-  ├─ view/interaction state: selection, history, navigation, queue, meters
-  └─ EQ editor state
-          │
-          ▼
-  current-V2 adapter
-          │
-          ▼
-  canonical UzjamProfile
-          │
-          ▼
-  UzjamEngineClient
-          │
-          ├─ requested/effective L/R/stereo response
-          ├─ headroom analysis
-          └─ effective filter gains + effective preamp
-                    │
-          ┌─────────┴─────────┐
-          ▼                   ▼
-   V2 graph/telemetry    Web Audio graph
-                         local file or chosen tab
-```
-
-The browser analysis client remains the latency-free graph authority. In the desktop build, the same canonical profile also crosses the Tauri command boundary into the Rust runtime processor; view code never owns a second headroom algorithm.
+UZjam 2.0 strictly separates portable DSP and profile contracts from platform-specific audio routing and UI presentation:
 
 ```text
-canonical UzjamProfile
-        │
-        ▼
-Tauri command boundary
-   ┌────┴────────────────┐
-   ▼                     ▼
-uzjam-core           uzjam-audio
-profile/validation   backend + stream boundary
-   │                     │
-   ▼                     ├─ Windows: WASAPI (implemented)
-uzjam-dsp                 ├─ Android: AAudio/Oboe (planned)
-response/headroom/PCM     ├─ macOS/iOS: CoreAudio (planned)
-                         └─ Linux: PipeWire (planned)
+apps/studio/ (React 19 + TypeScript Workstation & XENEON EDGE Companion)
+  ├── state/profileValidation.ts   Canonical validation, v1->chain migration, staged browser storage
+  ├── state/routeCapabilities.ts   5-route capability matrix & per-module warnings
+  ├── audio/browserAudioHost.ts    Web Audio L/R biquads, 5 ms AudioWorklet limiter, pre/post analysers, music-metadata
+  ├── api/bridge.ts                Unified Desktop (Tauri IPC) / Browser (@uzjam/engine-client) bridge
+  └── views/* + edge/EdgeCompanion.tsx
+          │
+          ├── Browser runtime ──▶ packages/uzjam-engine-client/ (BrowserUzjamEngineClient, validation, DSP analysis)
+          │                       packages/uzjam-contract/      (Canonical TypeScript schema & legacy V2 adapter)
+          │
+          └── Windows Desktop ──▶ src-tauri/ (Tauri v2 Host)
+                                    ├── audio_host.rs            WASAPI / Extension / SignalGen stream host & live meters
+                                    ├── equalizer_apo_bridge.rs  Opt-in Equalizer APO sync (runtime_verified: false)
+                                    ├── endpoint_apo.rs          Direct Windows APO property-store bridge
+                                    ├── extension_bridge.rs      127.0.0.1 paired WebSocket server for Chrome extension
+                                    ├── windows_mixer.rs         Core Audio master volume, sessions, GSMTC, CPU/RAM, autostart
+                                    └── db.rs                    Local WAL SQLite store (uzjam2.db) with validate-before-write
+                                          │
+                                          ├── crates/uzjam-core/     Portable profile, 6 Basic tone specs, 13 presets, headphones, AutoEQ
+                                          ├── crates/uzjam-dsp/      64-bit RBJ biquads, DC->Nyquist headroom, 11-stage chain, limiter, FFT/VU/LUFS
+                                          ├── crates/uzjam-audio/    Platform-neutral AudioBackend trait + Windows WASAPI adapter + loopback monitor
+                                          └── crates/uzjam-apo-ffi/  64-slot real-time C ABI for Windows endpoint APO
 ```
 
-The Windows adapter is isolated behind `AudioBackend`; the remaining platform branches are architectural targets, not implemented claims.
+## Non-Negotiable Architectural Invariants
 
-## Ownership
+1. **Engine-Owned DSP Math (`tools/check-frontend-boundary.mjs`):** Neither `apps/studio` nor `apps/web` implements biquad response or headroom peak-scanning formulas. Browser analysis delegates to `BrowserUzjamEngineClient`; Desktop analysis delegates to Rust `uzjam-dsp`.
+2. **Single Canonical Profile Contract:** `schema/uzjam-profile.schema.json`, `packages/uzjam-contract`, `packages/uzjam-engine-client`, and `crates/uzjam-core` share identical `schemaVersion: 1` contracts including `slopeDbPerOct`, `bankLayout` (`10 | 15 | 30`), and `dsp.chain` (with legacy v1 migration and 5→6 tone-control aliases).
+3. **Analysis / Processing Parity:** Both `analyze_profile` and `DspChainProcessor` (plus `export_equalizer_apo_effective` and `BrowserAudioHost`) call `effective_filters(smoothing_factor)` so Smooth-mode positive-gain scaling, multi-slope cascades, and effective preamp match identically across displayed curves and processed PCM audio.
+4. **Full-Bandwidth Headroom Safety:** Headroom scanning sweeps DC through Nyquist (`sampleRateHz / 2`) plus analytical biquad extrema and all Graphic/Tone/Parametric filter centers at the active route's actual sample rate (never hardcoded to 48 kHz or restricted to 20 Hz–20 kHz).
+5. **Lock-Free / Allocation-Free Audio Callback Telemetry:** `LiveEqProcessor` processes audio frames without allocations and atomically publishes block peaks and compressor/limiter gain reduction to `SharedChainMeter` plus post-DSP samples to `RealtimeAnalyzer`. Meter snapshots explicitly report `meterSource` (`dsp-route`, `signal-generator`, `browser-audio`, `loopback-monitor`, or `idle`) and reset on Stop.
+6. **Honest Platform & Route Boundaries:** Windows Core Audio / WASAPI code lives strictly inside `crates/uzjam-audio` (`#[cfg(windows)]`) and `src-tauri/`. Android (`AAudio/Oboe`), macOS (`CoreAudio`), Linux (`PipeWire`), and iOS adapters are isolated architectural targets, not claimed implemented.
 
-| Layer | Owns | Does not own |
-| --- | --- | --- |
-| V2 UI | editing gestures, presentation, transient solo/bypass, library and playback UX | filter-response or headroom algorithms |
-| `@uzjam/contract` | serializable profile and engine request/result types, V2 adapters | runtime DSP |
-| `@uzjam/engine-client` | validation, response analysis, protection decisions, effective playback parameters | OS-wide routing |
-| `uzjam-core` | durable Rust product state and validation | audio I/O |
-| `uzjam-dsp` | Rust biquads, response/headroom semantics, PCM processing and look-ahead limiting | devices, permissions or UI |
-| `uzjam-audio` | backend traits, stream/device types and capability vocabulary | filter behavior |
-| platform adapters | device enumeration, permissions, routing and realtime stream policy | product-state semantics |
-| Tauri host | command validation, persisted app data, stream ownership, clean shutdown | filter math or platform audio implementation |
-
-## State flow
-
-1. Existing V2 state is hydrated from browser storage.
-2. A saved canonical profile is preferred when present; otherwise the V2 adapter creates one.
-3. An edit is adapted into a complete `UzjamProfile` and validated by the engine client.
-4. The client returns immutable analysis for the active sample rate, channel routing, bypass and audition state.
-5. The graph and safety UI render that analysis.
-6. Web Audio receives the returned effective gains and effective preamp for browser sources; it does not choose protection values itself.
-7. When the Windows route is running, the canonical profile also prepares a Rust `StereoEqProcessor`; live replacements crossfade over 12 ms, while changes in limiter latency use a fade-through-silence transition to avoid comb filtering.
-8. WASAPI owns capture/render timing, queue prefill, small clock-drift corrections and real stream telemetry without importing filter behavior.
-9. Persistence retains staged primary, pending, and last-known-good snapshots in browser storage and native app data. Profile export emits the canonical object.
-
-The V2 arrays remain an editing compatibility representation during P0. They are not an independent DSP authority.
-
-## Response and channel definition
-
-Each enabled filter contributes to the left cascade when its channel is `stereo` or `left`, and to the right cascade when its channel is `stereo` or `right`.
-
-- `requestedResponse`: filter-only response using the user's requested gains.
-- `effectiveResponse`: filter-only response after any positive-gain smoothing.
-- `stereo`: `(left dB + right dB) / 2` at every frequency, used only as a composite display.
-- User preamp and headroom attenuation are reported separately in `HeadroomAnalysis`; they are not baked into the response arrays.
-
-Playback uses independent left/right chains in both Web Audio and Rust, so channel-specific filters are not averaged in the signal path.
-
-## Headroom definition
-
-The engine scans the real cascaded response for both channels. In simplified form:
+## Repository Layout
 
 ```text
-maximumEqGainDb     = max(0, peak(left), peak(right))
-requestedCurvePeak = max(0, maximumEqGainDb + userPreampDb)
-requiredHeadroom    = max(0, requestedCurvePeak + safetyMarginDb)
-effectivePreampDb   = userPreampDb - appliedHeadroomDb
+apps/studio/                 React 19 + TypeScript workstation & 2560x720 XENEON EDGE companion
+apps/web/                    Legacy V2 browser app & canonical 5 ms limiter worklet source
+crates/uzjam-core/           Portable Rust profile model, validation, presets, headphones, AutoEQ
+crates/uzjam-dsp/            Portable Rust 11-stage DSP engine, headroom, metering, signal generator
+crates/uzjam-audio/          Audio backend trait, WASAPI router, loopback monitor, hardware signal output
+crates/uzjam-apo-ffi/        Real-time C ABI for Windows endpoint APO
+extensions/chrome/           Exact-tab Chrome audio capture extension (MV3)
+packages/uzjam-contract/     Canonical TypeScript profile contract & legacy V2 adapter
+packages/uzjam-engine-client/ Browser engine client, validator, and DSP analysis
+schema/                      Canonical JSON Schema (draft 2020-12)
+src-tauri/                   Windows Tauri v2 desktop host, SQLite store, tray, multi-window sync
+tools/                       Schema validation, frontend boundary check, release & extension scripts
+windows/apo/                 Windows endpoint-effect APO C++ COM/INF sources
 ```
-
-- `auto`: applies `requiredHeadroom` and preserves the requested filter curve.
-- `manual` / `curve`: applies the explicit manual attenuation and preserves filter gains.
-- `smooth`: applies the manual attenuation and scales only positive filter gains until the protected target is met; cuts remain unchanged.
-- `off` or `allowClipping`: applies no protection.
-
-`predictedOverDb` describes static transfer risk after the selected policy. It is not an actual output peak. Live dBFS requires input samples and is measured separately by the Web Audio meters.
-
-## P0 invariants
-
-1. The UI edits a profile and renders engine output; it does not implement authoritative DSP math.
-2. The DSP engine is independent of platform audio routing.
-3. Profiles are versioned, portable and exported canonically.
-4. Basic and Advanced are editors of the same profile contract.
-5. Preamp is user intent; headroom is a distinct protection value.
-6. Left, right and stereo semantics are explicit and deterministic.
-7. Capability support is reported at runtime rather than inferred from an app fork.
-8. Aggressive finite values are valid; impossible or non-finite values are rejected.
-9. No protection behavior is silently implied.
-10. Transfer gain is never labelled as measured dBFS.
-11. Automatic recovery retries only the exact last-working endpoint identifiers and never substitutes a device.

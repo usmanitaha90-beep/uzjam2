@@ -21,7 +21,7 @@ function appBadgeColor(name: string): string {
 }
 
 export const MixerView: React.FC = () => {
-  const { sessions, setSessionVol, masterVolume, setMasterVolume, refreshHardware } = useUzjam();
+  const { isDesktop, sessions, setSessionVol, masterVolume, setMasterVolume, refreshHardware } = useUzjam();
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap)" }}>
@@ -30,13 +30,15 @@ export const MixerView: React.FC = () => {
           <SlidersHorizontal size={16} color="var(--accent-bright)" />
           <div>
             <div style={{ fontWeight: 700, fontSize: 14 }}>Windows Application Audio Mixer</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Live per-application Windows Core Audio session levels, volume faders, and instant mute
+            <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+              {isDesktop
+                ? "Live per-application Windows Core Audio session levels, volume faders, and instant mute"
+                : "Windows-only feature — browser sessions control Master Playback Volume below (use Desktop app for per-app sessions)"}
             </div>
           </div>
         </div>
-        <button className="uz-btn sm" onClick={() => void refreshHardware()}>
-          <RefreshCw size={13} /> Refresh Sessions ({sessions.length})
+        <button type="button" className="uz-btn sm" disabled={!isDesktop} onClick={() => void refreshHardware()}>
+          <RefreshCw size={13} /> {isDesktop ? `Refresh Sessions (${sessions.length})` : "Desktop Only"}
         </button>
       </div>
 

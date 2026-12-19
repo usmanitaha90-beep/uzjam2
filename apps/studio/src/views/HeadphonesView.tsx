@@ -29,6 +29,8 @@ export const HeadphonesView: React.FC = () => {
     presets,
     inventory,
     preferences,
+    activeSampleRateHz,
+    auditionFilterId,
     updatePreferences,
     saveHeadphone,
     deleteHeadphone,
@@ -349,6 +351,7 @@ export const HeadphonesView: React.FC = () => {
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) void handleImportAutoEq(f);
+                        e.target.value = "";
                       }}
                     />
                   </label>
@@ -361,13 +364,20 @@ export const HeadphonesView: React.FC = () => {
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) void handleImportMeasurement(f);
+                        e.target.value = "";
                       }}
                     />
                   </label>
                   <button
+                    type="button"
                     className="uz-btn sm"
                     onClick={async () => {
-                      const apo = await bridge.exportAutoEq(profile, null);
+                      const apo = await bridge.exportAutoEq(
+                        profile,
+                        null,
+                        activeSampleRateHz,
+                        auditionFilterId,
+                      );
                       downloadText(`${selected.brand}-${selected.model}-uzjam.txt`, apo);
                     }}
                   >

@@ -792,6 +792,13 @@ impl AudioHost {
 
         let sample_rate_hz = self.active_sample_rate_hz;
         if sample_rate_hz == 0 || self.stream.is_none() {
+            // Keep pending recovery requests aligned with the latest valid profile (Audit #7/#15).
+            if let Some(request) = self.last_request.as_mut() {
+                request.profile = profile.clone();
+            }
+            if let Some(request) = self.last_external_request.as_mut() {
+                request.profile = profile;
+            }
             return Ok(self.status());
         }
         let next = DspChainProcessor::from_profile_with_meter(
@@ -1063,5 +1070,74 @@ mod tests {
         host.stop().unwrap();
         assert!(host.last_request.is_none());
         assert!(host.last_external_request.is_none());
+    }
+
+    #[test]
+    fn rejected_profile_update_preserves_recovery_profile_and_idle_updates_sync_pending_recovery() {
+        let profile: UzjamProfile =
+            serde_json::from_str(include_str!("../../examples/he1000-reference.uzjam.json"))
+                .unwrap();
+        let mut host = AudioHost::new();
+        host.last_request = Some(NativeStartRequest {
+            source_device_id: "src".into(),
+            output_device_id: "dst".into(),
+            preferred_buffer_frames: Some(256),
+            profile: profile.clone(),
+        });
+
+        // Invalid profile must be rejected without mutating pending recovery state
+        let mut bad = profile.clone();
+        bad.schema_version = 999;
+        assert!(host.update_profile(bad).is_err());
+        assert_eq!(host.last_request.as_ref().unwrap().profile, profile);
+
+        // Valid profile edited while disconnected must still update recovery request
+        let mut good = profile;
+        good.dsp.preamp_db = -4.25;
+        host.update_profile(good.clone()).unwrap();
+        assert_eq!(host.last_request.as_ref().unwrap().profile, good);
+    }
+
+    #[test]
+    fn live_eq_processor_populates_chain_meter_and_route_analyzer() {
+        let mut profile: UzjamProfile =
+            serde_json::from_str(include_str!("../../examples/he1000-reference.uzjam.json"))
+                .unwrap();
+        profile.dsp.chain.compressor.enabled = true;
+        profile.dsp.chain.compressor.threshold_db = -24.0;
+        profile.dsp.chain.compressor.ratio = 4.0;
+        profile.dsp.chain.compressor.attack_ms = 1.0;
+
+        let meter = Arc::new(SharedChainMeter::new());
+        let analyzer = Arc::new(RealtimeAnalyzer::new(48_000));
+        let initial = DspChainProcessor::from_profile_with_meter(
+            &profile,
+            48_000.0,
+            Some(Arc::clone(&meter)),
+        )
+        .unwrap();
+        let mut live = LiveEqProcessor::new(
+            initial,
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&meter),
+            Arc::clone(&analyzer),
+            48_000,
+        );
+
+        let mut samples = vec![0.0_f32; 2048 * 2];
+        for i in 0..2048 {
+            let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / 48_000.0).sin() as f32 * 0.5;
+            samples[i * 2] = s;
+            samples[i * 2 + 1] = s;
+        }
+        live.process(&mut samples, 2);
+
+        let chain_snap = meter.snapshot();
+        let viz_snap = analyzer.snapshot();
+        assert!(chain_snap.input_peak_dbfs[0] > -7.0);
+        assert!(chain_snap.output_peak_dbfs[0] > -20.0);
+        assert!(chain_snap.compressor_gr_db < -0.5);
+        assert!(viz_snap.available);
+        assert!(viz_snap.peak_dbfs[0] > -20.0);
     }
 }

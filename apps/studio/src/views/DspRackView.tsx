@@ -1,7 +1,7 @@
 import React from "react";
-import { ArrowDown, ArrowUp, Layers, Power, RotateCcw, Upload } from "lucide-react";
-import { bridge } from "../api/bridge";
+import { AlertTriangle, ArrowDown, ArrowUp, Layers, Power, RotateCcw, Upload } from "lucide-react";
 import { RotaryKnob } from "../components/RotaryKnob";
+import { getModuleRouteLimitation, type AudioRouteId } from "../state/routeCapabilities";
 import { useUzjam } from "../state/useUzjamStore";
 import type { DspModuleId } from "../types/uzjam";
 
@@ -18,7 +18,7 @@ const MODULE_META: Record<DspModuleId, { title: string; subtitle: string; advanc
   },
   parametricEq: {
     title: "Parametric Equalizer Engine",
-    subtitle: "Independent L/R RBJ biquad filter cascade supporting up to 32 parametric filters & slopes.",
+    subtitle: "Independent L/R RBJ biquad filter cascade supporting up to 64 parametric filters & 12–48 dB/oct slopes.",
     advanced: false,
   },
   bassEnhancer: {
@@ -64,9 +64,40 @@ const MODULE_META: Record<DspModuleId, { title: string; subtitle: string; advanc
 };
 
 export const DspRackView: React.FC = () => {
-  const { profile, updateProfile, chainTelemetry, analysis, setNav, notify } = useUzjam();
+  const {
+    isDesktop,
+    profile,
+    updateProfile,
+    chainTelemetry,
+    meterSource,
+    audioStatus,
+    eqApoStatus,
+    directApoStatus,
+    analysis,
+    setNav,
+    notify,
+  } = useUzjam();
   const chain = profile.dsp.chain;
   const order = chain.moduleOrder;
+
+  const activeRoute: AudioRouteId = !isDesktop
+    ? "browser"
+    : audioStatus?.running
+      ? "wasapi"
+      : eqApoStatus?.linked
+        ? "equalizer-apo"
+        : directApoStatus?.active
+          ? "native-apo"
+          : "wasapi";
+
+  const activeRouteLabel =
+    activeRoute === "browser"
+      ? "Browser Web Audio"
+      : activeRoute === "equalizer-apo"
+        ? "Equalizer APO Bridge"
+        : activeRoute === "native-apo"
+          ? "UZjam Endpoint APO"
+          : "WASAPI Rust DSP (Full 11-Stage)";
 
   const moveModule = (index: number, delta: -1 | 1) => {
     const target = index + delta;
@@ -629,12 +660,14 @@ export const DspRackView: React.FC = () => {
             </div>
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="uz-badge accent">ROUTE: {activeRouteLabel}</span>
           <span className="uz-badge">
-            IN {chainTelemetry.inputPeakDbfs[0] > -90 ? chainTelemetry.inputPeakDbfs[0].toFixed(1) : "−∞"} dB → OUT{" "}
-            {chainTelemetry.outputPeakDbfs[0] > -90 ? chainTelemetry.outputPeakDbfs[0].toFixed(1) : "−∞"} dB
+            {meterSource === "dsp-route" || meterSource === "signal-generator" || meterSource === "browser-audio"
+              ? `IN ${chainTelemetry.inputPeakDbfs[0] > -90 ? chainTelemetry.inputPeakDbfs[0].toFixed(1) : "−∞"} dB → OUT ${chainTelemetry.outputPeakDbfs[0] > -90 ? chainTelemetry.outputPeakDbfs[0].toFixed(1) : "−∞"} dB`
+              : "DSP METERS IDLE (NO ACTIVE DSP PCM ROUTE)"}
           </span>
-          <button className="uz-btn sm" onClick={resetOrder}>
+          <button type="button" className="uz-btn sm" onClick={resetOrder}>
             <RotateCcw size={12} /> Reset Chain Order
           </button>
         </div>
@@ -644,6 +677,7 @@ export const DspRackView: React.FC = () => {
         {order.map((id, idx) => {
           const meta = MODULE_META[id];
           const enabled = isEnabled(id);
+          const limitation = getModuleRouteLimitation(id, activeRoute);
           return (
             <section
               key={id}
@@ -657,21 +691,29 @@ export const DspRackView: React.FC = () => {
                   <span className="mono uz-badge">{String(idx + 1).padStart(2, "0")}</span>
                   <span className={`uz-led ${enabled ? "on" : ""}`} />
                   <div>
-                    <div style={{ fontWeight: 700, fontSize: 13 }}>{meta.title}</div>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{meta.subtitle}</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: 700, fontSize: 13 }}>{meta.title}</span>
+                      {limitation && (
+                        <span className="uz-badge warn">
+                          <AlertTriangle size={11} /> NOT APPLIED ON {activeRouteLabel.toUpperCase()}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>{meta.subtitle}</div>
                   </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                  <button className="uz-btn sm" disabled={idx === 0} onClick={() => moveModule(idx, -1)} title="Move earlier in signal chain">
+                  <button type="button" className="uz-btn sm" disabled={idx === 0} onClick={() => moveModule(idx, -1)} title="Move earlier in signal chain">
                     <ArrowUp size={12} />
                   </button>
-                  <button className="uz-btn sm" disabled={idx === order.length - 1} onClick={() => moveModule(idx, 1)} title="Move later in signal chain">
+                  <button type="button" className="uz-btn sm" disabled={idx === order.length - 1} onClick={() => moveModule(idx, 1)} title="Move later in signal chain">
                     <ArrowDown size={12} />
                   </button>
-                  <button className="uz-btn sm" onClick={() => resetModule(id)} title="Reset module parameters">
+                  <button type="button" className="uz-btn sm" onClick={() => resetModule(id)} title="Reset module parameters">
                     <RotateCcw size={12} />
                   </button>
                   <button
+                    type="button"
                     className={`uz-btn sm ${enabled ? "primary" : ""}`}
                     onClick={() => toggleModule(id)}
                   >
@@ -679,6 +721,25 @@ export const DspRackView: React.FC = () => {
                   </button>
                 </div>
               </div>
+              {limitation && (
+                <div
+                  className="uz-well"
+                  style={{
+                    borderColor: "var(--warn)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    fontSize: 11.5,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span style={{ color: "var(--warn)" }}>{limitation}</span>
+                  <button type="button" className="uz-btn sm" onClick={() => setNav("devices")}>
+                    Configure Supported Route
+                  </button>
+                </div>
+              )}
               <div style={{ opacity: enabled ? 1 : 0.55 }}>{renderControls(id)}</div>
             </section>
           );

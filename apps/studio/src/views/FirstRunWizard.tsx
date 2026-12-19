@@ -24,12 +24,12 @@ export const FirstRunWizard: React.FC<{ onClose: () => void }> = ({ onClose }) =
   };
 
   return (
-    <div className="uz-modal-backdrop" role="dialog" aria-modal="true" aria-label="UZjam 2.0 Setup Wizard">
+    <div className="uz-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="first-run-wizard-title">
       <div className="uz-modal">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} color="var(--accent-bright)" />
-            <strong style={{ fontSize: 16 }}>Welcome to UZjam 2.0</strong>
+            <strong id="first-run-wizard-title" style={{ fontSize: 16 }}>Welcome to UZjam 2.0</strong>
           </div>
           <span className="uz-badge accent">Step {step + 1} / 4</span>
         </div>
@@ -157,21 +157,21 @@ export const FirstRunWizard: React.FC<{ onClose: () => void }> = ({ onClose }) =
         )}
 
         <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 6 }}>
-          <button className="uz-btn" onClick={finish}>
+          <button type="button" className="uz-btn" onClick={finish}>
             Skip
           </button>
           <div style={{ display: "flex", gap: 8 }}>
             {step > 0 && (
-              <button className="uz-btn" onClick={() => setStep((s) => s - 1)}>
+              <button type="button" className="uz-btn" onClick={() => setStep((s) => s - 1)}>
                 Back
               </button>
             )}
             {step < 3 ? (
-              <button className="uz-btn primary" onClick={() => setStep((s) => s + 1)}>
+              <button type="button" className="uz-btn primary" onClick={() => setStep((s) => s + 1)}>
                 Next
               </button>
             ) : (
-              <button className="uz-btn primary" onClick={finish}>
+              <button type="button" className="uz-btn primary" onClick={finish}>
                 Start Using UZjam 2.0
               </button>
             )}

@@ -16,16 +16,17 @@ import { useUzjam } from "../state/useUzjamStore";
 import type { DspSelfTestReport, EdgeLayoutId, ThemeId } from "../types/uzjam";
 
 const THEMES: { id: ThemeId; name: string; desc: string; swatch: string }[] = [
+  { id: "light-studio", name: "Light Studio (Default)", desc: "Crisp daylight studio console", swatch: "#2563eb" },
   { id: "reference-studio", name: "Reference Studio", desc: "Deep graphite & studio blue", swatch: "#3b82f6" },
   { id: "analog-heritage", name: "Analog Heritage", desc: "Warm walnut, vintage amber & copper", swatch: "#e0952b" },
   { id: "cyber", name: "Cyber", desc: "Obsidian slate with configurable RGB", swatch: "#00e5ff" },
   { id: "minimal", name: "Minimal", desc: "Monochromatic matte distraction-free", swatch: "#e4e4e7" },
-  { id: "light-studio", name: "Light Studio", desc: "Anodized aluminum daylight console", swatch: "#2563eb" },
   { id: "oled-black", name: "OLED Black", desc: "True #000000 black for OLED panels", swatch: "#60a5fa" },
 ];
 
 export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpenWizard }) => {
   const {
+    isDesktop,
     preferences,
     updatePreferences,
     monitors,
@@ -92,16 +93,16 @@ export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpe
             <span className={`uz-badge ${edgeStatus.xeneonDetected ? "safe" : "warn"}`}>
               {edgeStatus.xeneonDetected ? "2560×720 DISPLAY DETECTED" : "NO 2560×720 DISPLAY (ANY MONITOR SUPPORTED)"}
             </span>
-            <button className="uz-btn sm" onClick={() => void refreshHardware()}>
-              <RefreshCw size={12} /> Scan Displays
+            <button type="button" className="uz-btn sm" disabled={!isDesktop} onClick={() => void refreshHardware()}>
+              <RefreshCw size={12} /> {isDesktop ? "Scan Displays" : "Desktop Only"}
             </button>
             {edgeStatus.open ? (
-              <button className="uz-btn sm danger" onClick={() => void closeEdgeCompanion()}>
+              <button type="button" className="uz-btn sm danger" disabled={!isDesktop} onClick={() => void closeEdgeCompanion()}>
                 Close EDGE Window
               </button>
             ) : (
-              <button className="uz-btn sm primary" onClick={() => void launchEdgeCompanion()}>
-                <Monitor size={12} /> Launch EDGE Companion
+              <button type="button" className="uz-btn sm primary" disabled={!isDesktop} onClick={() => void launchEdgeCompanion()}>
+                <Monitor size={12} /> {isDesktop ? "Launch EDGE Companion" : "Windows Desktop Only"}
               </button>
             )}
           </div>
@@ -318,10 +319,11 @@ export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpe
               <ShieldCheck size={14} /> Windows Integration, Privacy &amp; Shortcuts
             </span>
           </div>
-          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
-            <span>Start UZjam automatically with Windows (HKCU Run)</span>
+          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, opacity: isDesktop ? 1 : 0.55 }}>
+            <span>Start UZjam automatically with Windows (HKCU Run) {!isDesktop && "— Desktop only"}</span>
             <input
               type="checkbox"
+              disabled={!isDesktop}
               checked={preferences.startWithWindows}
               onChange={async (e) => {
                 try {
@@ -334,10 +336,11 @@ export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpe
               }}
             />
           </label>
-          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
-            <span>Minimize to System Tray when closing main window</span>
+          <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5, opacity: isDesktop ? 1 : 0.55 }}>
+            <span>Minimize to System Tray when closing main window {!isDesktop && "— Desktop only"}</span>
             <input
               type="checkbox"
+              disabled={!isDesktop}
               checked={preferences.minimizeToTray}
               onChange={(e) => updatePreferences({ minimizeToTray: e.target.checked })}
             />
@@ -366,8 +369,8 @@ export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpe
             <span className="uz-panel-title">
               <FlaskConical size={14} /> Real-Time DSP Mathematical Self-Test Bench
             </span>
-            <button className="uz-btn sm primary" disabled={testing} onClick={() => void runSelfTest()}>
-              {testing ? "Running..." : "Run Verification"}
+            <button type="button" className="uz-btn sm primary" disabled={!isDesktop || testing} onClick={() => void runSelfTest()}>
+              {!isDesktop ? "Windows Desktop Only" : testing ? "Running..." : "Run Verification"}
             </button>
           </div>
           <p style={{ margin: 0, fontSize: 11.5, color: "var(--text-secondary)" }}>

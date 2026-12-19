@@ -577,11 +577,50 @@ export type NavSection =
   | "equalizer"
   | "dsp-rack"
   | "visualizers"
+  | "library"
   | "headphones"
   | "devices"
   | "mixer"
   | "presets"
   | "settings";
+
+export interface LocalLibraryTrack {
+  id: string;
+  fileName: string;
+  sizeBytes: number;
+  lastModified: number;
+  mimeType: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationSec: number | null;
+  artworkDataUrl?: string | null;
+  playable: boolean;
+  needsReconnect: boolean;
+  lastError?: string | null;
+}
+
+export interface BrowserPlaybackState {
+  source: "none" | "file" | "tab-capture" | "signal-generator";
+  playing: boolean;
+  currentTrackId: string | null;
+  currentTimeSec: number;
+  durationSec: number;
+  volume: number;
+  limiterWorkletLoaded: boolean;
+  limiterActive: boolean;
+  sampleRateHz: number;
+  tabCaptureLabel: string | null;
+  lastError: string | null;
+}
+
+export interface WorkspaceRecoveryNotice {
+  source: "primary" | "pending" | "backup" | "defaults";
+  recovered: boolean;
+  message?: string;
+}
+
+export type AdvancedBankLayout = 10 | 15 | 30;
 
 export const GRAPHIC_EQ_FREQUENCIES = [
   31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000,

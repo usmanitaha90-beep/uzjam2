@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use uzjam_core::{
     builtin_presets, builtin_target_curves, default_headphone_collection, HeadphoneModel,
-    PresetEntry, TargetCurve,
+    PresetEntry, TargetCurve, ValidationSeverity,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,6 +293,19 @@ impl UzjamDb {
     }
 
     pub fn upsert_preset(&self, preset: &PresetEntry) -> Result<(), String> {
+        let errors: Vec<String> = preset
+            .profile
+            .validate()
+            .into_iter()
+            .filter(|issue| issue.severity == ValidationSeverity::Error)
+            .map(|issue| format!("{}: {}", issue.path, issue.message))
+            .collect();
+        if !errors.is_empty() {
+            return Err(format!(
+                "Invalid profile cannot be saved: {}",
+                errors.join("; ")
+            ));
+        }
         let conn = self.conn()?;
         let profile_json = serde_json::to_string(&preset.profile).map_err(|e| e.to_string())?;
         conn.execute(

@@ -1,10 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { bridge, listenEvent } from "../api/bridge";
+import { BrowserAudioHost } from "../audio/browserAudioHost";
+import { createBuiltinPresets, createDefaultBrowserWorkspace } from "./browserDefaults";
+import {
+  createDefaultProfile,
+  loadBrowserWorkspace,
+  normalizeAndValidateProfile,
+  saveBrowserWorkspace,
+} from "./profileValidation";
 import {
   DEFAULT_DASHBOARD_WIDGETS,
   DEFAULT_PREFERENCES,
   type AppAudioSession,
   type AppPreferences,
+  type BrowserPlaybackState,
   type DashboardLayoutEntry,
   type DeviceProfileBinding,
   type DirectAudioStatus,
@@ -14,6 +23,7 @@ import {
   type ExtensionBridgeStatus,
   type FullDspAnalysis,
   type HeadphoneModel,
+  type LocalLibraryTrack,
   type ManufacturerSoftware,
   type MasterVolumeState,
   type MediaSessionInfo,
@@ -28,86 +38,8 @@ import {
   type TestSignalConfig,
   type UzjamProfile,
   type VisualizerSnapshot,
+  type WorkspaceRecoveryNotice,
 } from "../types/uzjam";
-
-function createDefaultProfile(): UzjamProfile {
-  return {
-    schemaVersion: 1,
-    id: "builtin-reference",
-    name: "Reference",
-    filters: [],
-    dsp: {
-      enabled: true,
-      preampDb: 0,
-      manualHeadroomDb: 0,
-      headroomMode: "auto",
-      safetyMarginDb: 0.3,
-      clippingPolicy: "auto",
-      limiterEnabled: false,
-      bankLayout: 10,
-      chain: {
-        moduleOrder: [
-          "preamp",
-          "graphicEq",
-          "parametricEq",
-          "bassEnhancer",
-          "crossfeed",
-          "stereoWidth",
-          "loudnessCompensation",
-          "compressor",
-          "convolution",
-          "channelRouting",
-          "limiter",
-        ],
-        graphicEq: {
-          enabled: false,
-          bandsDb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-          subBassDb: 0,
-          punchDb: 0,
-          warmthDb: 0,
-          vocalFocusDb: 0,
-          trebleEnergyDb: 0,
-          airDb: 0,
-        },
-        bassEnhancer: {
-          enabled: false,
-          frequencyHz: 85,
-          gainDb: 3,
-          harmonicsMix: 0.25,
-          tightness: 0.35,
-        },
-        crossfeed: { enabled: false, cutoffHz: 700, feedDb: 4.5, preset: "default" },
-        stereoWidth: { enabled: false, width: 1 },
-        loudnessCompensation: { enabled: false, referenceSplDb: 80, listeningSplDb: 68, strength: 0.65 },
-        compressor: {
-          enabled: false,
-          thresholdDb: -18,
-          ratio: 3,
-          attackMs: 10,
-          releaseMs: 120,
-          kneeDb: 6,
-          makeupGainDb: 0,
-        },
-        convolution: { enabled: false, irName: null, irPath: null, dryWet: 1, gainDb: 0 },
-        channelRouting: {
-          enabled: false,
-          balance: 0,
-          leftDelayMs: 0,
-          rightDelayMs: 0,
-          mono: false,
-          swapLr: false,
-        },
-      },
-    },
-    target: null,
-    deviceBinding: null,
-    metadata: {
-      createdAtUtc: new Date().toISOString(),
-      modifiedAtUtc: new Date().toISOString(),
-      source: "uzjam-2.0",
-    },
-  };
-}
 
 const EMPTY_VISUALIZER: VisualizerSnapshot = {
   available: false,
@@ -139,10 +71,12 @@ function cloneProfile(p: UzjamProfile): UzjamProfile {
 }
 
 export interface UzjamStoreValue {
+  isDesktop: boolean;
   nav: NavSection;
   setNav: (s: NavSection) => void;
   toast: { text: string; tone: "info" | "safe" | "warn" | "danger" } | null;
   notify: (text: string, tone?: "info" | "safe" | "warn" | "danger") => void;
+  recoveryNotice: WorkspaceRecoveryNotice | null;
 
   // Core profile, undo/redo, A/B compare
   profile: UzjamProfile;
@@ -180,6 +114,19 @@ export interface UzjamStoreValue {
   saveDashboardLayout: (layout: DashboardLayoutEntry) => Promise<void>;
   deleteDashboardLayout: (id: string) => Promise<void>;
 
+  // Browser / Local Audio Library & Tab Capture
+  localLibrary: LocalLibraryTrack[];
+  browserPlayback: BrowserPlaybackState;
+  importLocalAudioFiles: (files: File[]) => Promise<void>;
+  playLocalTrack: (trackId: string) => Promise<void>;
+  toggleLocalPlayPause: () => Promise<void>;
+  seekLocalTrack: (seconds: number) => void;
+  stopLocalAudio: () => void;
+  removeLocalTrack: (trackId: string) => void;
+  clearLocalLibrary: () => void;
+  startBrowserTabCapture: () => Promise<void>;
+  stopBrowserTabCapture: () => void;
+
   // Live hardware & Windows state
   inventory: NativeAudioInventory | null;
   audioStatus: NativeAudioStatus | null;
@@ -213,14 +160,22 @@ export interface UzjamStoreValue {
   startSignalGen: (outputDeviceId?: string | null) => Promise<void>;
   stopSignalGen: () => Promise<void>;
   toggleDspBypass: () => void;
+  resetVisualizerLoudness: () => Promise<void>;
 }
 
 const UzjamContext = createContext<UzjamStoreValue | null>(null);
 
 export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const isDesktop = bridge.isTauri();
+  const browserHostRef = useRef<BrowserAudioHost | null>(null);
+  if (!browserHostRef.current) {
+    browserHostRef.current = new BrowserAudioHost();
+  }
+
   const [nav, setNav] = useState<NavSection>("dashboard");
   const [toast, setToast] = useState<UzjamStoreValue["toast"]>(null);
   const toastTimer = useRef<number | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState<WorkspaceRecoveryNotice | null>(null);
 
   const [profile, setProfile] = useState<UzjamProfile>(createDefaultProfile);
   const [abSlot, setAbSlot] = useState<"A" | "B">("A");
@@ -241,6 +196,12 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [deviceBindings, setDeviceBindings] = useState<DeviceProfileBinding[]>([]);
   const [dashboardLayouts, setDashboardLayouts] = useState<DashboardLayoutEntry[]>([]);
   const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+
+  const [localLibrary, setLocalLibrary] = useState<LocalLibraryTrack[]>([]);
+  const [browserPlayback, setBrowserPlayback] = useState<BrowserPlaybackState>(() =>
+    browserHostRef.current!.getState(),
+  );
 
   const [inventory, setInventory] = useState<NativeAudioInventory | null>(null);
   const [audioStatus, setAudioStatus] = useState<NativeAudioStatus | null>(null);
@@ -248,9 +209,9 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [eqApoStatus, setEqApoStatus] = useState<EqualizerApoStatus | null>(null);
   const [extensionStatus, setExtensionStatus] = useState<ExtensionBridgeStatus | null>(null);
   const [masterVolume, setMasterVolumeState] = useState<MasterVolumeState>({
-    volumeScalar: 0.75,
+    volumeScalar: 0.85,
     muted: false,
-    available: false,
+    available: !isDesktop,
   });
   const [sessions, setSessions] = useState<AppAudioSession[]>([]);
   const [mediaInfo, setMediaInfo] = useState<MediaSessionInfo>({
@@ -295,15 +256,75 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const prefsRef = useRef(preferences);
   prefsRef.current = preferences;
   const lastDefaultDeviceRef = useRef<string | null>(null);
+  const libraryRef = useRef(localLibrary);
+  libraryRef.current = localLibrary;
 
   const notify = useCallback(
     (text: string, tone: "info" | "safe" | "warn" | "danger" = "info") => {
       setToast({ text, tone });
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
-      toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+      toastTimer.current = window.setTimeout(() => setToast(null), 4000);
     },
     [],
   );
+
+  // Subscribe to BrowserAudioHost state changes and dispose cleanly on unmount
+  useEffect(() => {
+    const host = browserHostRef.current!;
+    const unsub = host.onStateChange((st) => {
+      setBrowserPlayback(st);
+      if (!isDesktop) {
+        setSignalGenRunning(st.source === "signal-generator" && st.playing);
+        if (st.sampleRateHz > 0) setActiveSampleRateHz(st.sampleRateHz);
+        if (st.source === "file" && st.currentTrackId) {
+          const trk = libraryRef.current.find((t) => t.id === st.currentTrackId);
+          setMediaInfo({
+            available: true,
+            title: trk?.title || "Local Audio",
+            artist: trk?.artist || "",
+            album: trk?.album || "",
+            sourceApp: "UZjam Local Player",
+            status: st.playing ? "playing" : "paused",
+            playing: st.playing,
+          });
+        } else if (st.source === "tab-capture") {
+          setMediaInfo({
+            available: true,
+            title: st.tabCaptureLabel || "Captured Browser Tab",
+            artist: "Live Web Audio EQ + 5 ms Limiter",
+            album: "",
+            sourceApp: "Browser Tab Capture",
+            status: st.playing ? "playing" : "stopped",
+            playing: st.playing,
+          });
+        } else if (st.source === "signal-generator") {
+          setMediaInfo({
+            available: true,
+            title: `Test Signal (${signalGenConfig.kind})`,
+            artist: "Browser Web Audio Engine",
+            album: "",
+            sourceApp: "UZjam Signal Generator",
+            status: st.playing ? "playing" : "stopped",
+            playing: st.playing,
+          });
+        } else {
+          setMediaInfo({
+            available: false,
+            title: "",
+            artist: "",
+            album: "",
+            sourceApp: "",
+            status: "stopped",
+            playing: false,
+          });
+        }
+      }
+    });
+    return () => {
+      unsub();
+      host.dispose();
+    };
+  }, [isDesktop, signalGenConfig.kind]);
 
   // Apply theme, density, custom accent, graph color, UI scale to documentElement
   useEffect(() => {
@@ -331,36 +352,24 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     preferences.uiScale,
   ]);
 
-  // Push profile into Rust DSP + Equalizer APO + recompute authoritative Rust curve analysis
+  // Push profile into authoritative engine (Rust DSP in Desktop OR BrowserUzjamEngineClient + Web Audio in Browser)
   const pushProfileToEngine = useCallback(
     async (next: UzjamProfile, soloId: string | null, sampleRateHz: number) => {
-      if (!bridge.isTauri()) return;
-      const effectiveProfile: UzjamProfile = soloId
-        ? {
-            ...next,
-            dsp: {
-              ...next.dsp,
-              chain: {
-                ...next.dsp.chain,
-                graphicEq: { ...next.dsp.chain.graphicEq, enabled: false },
-              },
-            },
-            filters: next.filters.map((f) => ({
-              ...f,
-              enabled: f.id === soloId && f.enabled,
-            })),
-          }
-        : next;
+      const sr = sampleRateHz || 48000;
       try {
-        const res = await bridge.analyzeProfile(effectiveProfile, sampleRateHz || 48000, 240);
+        const res = await bridge.analyzeProfile(next, sr, 240, soloId);
         setAnalysis(res);
+        // Always keep browser Web Audio graph synchronized (powers local player & browser mode!)
+        browserHostRef.current?.applyProfile(next, res.analysis, soloId);
       } catch {
-        // Ignore transient validation error while typing
+        // Ignore transient invalid intermediate state while typing numeric inputs
       }
-      try {
-        await bridge.updateAudioProfile(next, soloId);
-      } catch {
-        // Engine may be idle
+      if (bridge.isTauri()) {
+        try {
+          await bridge.updateAudioProfile(next, soloId);
+        } catch {
+          // Native engine may be idle
+        }
       }
     },
     [],
@@ -397,7 +406,8 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const replaceProfile = useCallback(
     (next: UzjamProfile, recordUndo = true) => {
-      updateProfile(() => cloneProfile(next), recordUndo);
+      const normalized = normalizeAndValidateProfile(next);
+      updateProfile(() => cloneProfile(normalized), recordUndo);
     },
     [updateProfile],
   );
@@ -426,9 +436,8 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (abSlot === "A") setSlotA(cloneProfile(profileRef.current));
       else setSlotB(cloneProfile(profileRef.current));
 
-      let next = cloneProfile(target === "A" ? slotA : slotB);
+      const next = cloneProfile(target === "A" ? slotA : slotB);
       if (levelMatchedCompare) {
-        // Adjust preamp gently to compensate static gain difference for level-matched comparison
         const curPre = profileRef.current.dsp.preampDb;
         const avgCur =
           profileRef.current.filters.reduce((s, f) => s + (f.enabled ? f.gainDb : 0), 0) /
@@ -440,7 +449,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       setAbSlot(target);
       setProfile(next);
-      notify(`Switched to Compare Slot ${target}${levelMatchedCompare ? " (Level-Matched)" : ""}`, "info");
+      notify(
+        `Switched to Compare Slot ${target}${levelMatchedCompare ? " (Level-Matched)" : ""}`,
+        "info",
+      );
     },
     [abSlot, slotA, slotB, levelMatchedCompare, notify],
   );
@@ -496,7 +508,6 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const defId = inv.value.defaultOutputId ?? null;
       if (defId && defId !== lastDefaultDeviceRef.current) {
         lastDefaultDeviceRef.current = defId;
-        // Check Direct APO for this default output
         bridge
           .getDirectApoStatus(defId)
           .then(setDirectApoStatus)
@@ -515,27 +526,102 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (edgeSt.status === "fulfilled") setEdgeStatus(edgeSt.value);
   }, []);
 
-  // Initial SQLite workspace & hardware bootstrap
+  // Initial Workspace Bootstrap (Desktop SQLite OR Validated Staged Browser Storage)
   useEffect(() => {
     let cancelled = false;
     async function boot() {
-      if (!bridge.isTauri()) return;
-      try {
-        const ws = await bridge.loadWorkspace();
+      if (bridge.isTauri()) {
+        try {
+          const ws = await bridge.loadWorkspace();
+          if (cancelled) return;
+          const normalizedPresets = ws.presets.map((p) => ({
+            ...p,
+            profile: normalizeAndValidateProfile(p.profile),
+          }));
+          setPresets(normalizedPresets);
+          setHeadphones(ws.headphones);
+          setTargets(ws.targets);
+          setDeviceBindings(ws.deviceBindings);
+          setDashboardLayouts(ws.dashboardLayouts);
+
+          const mergedPrefs: AppPreferences = {
+            ...DEFAULT_PREFERENCES,
+            ...ws.preferences,
+            dashboardWidgets: ws.preferences?.dashboardWidgets?.length
+              ? ws.preferences.dashboardWidgets
+              : DEFAULT_DASHBOARD_WIDGETS,
+            visualizer: {
+              ...DEFAULT_PREFERENCES.visualizer,
+              ...(ws.preferences?.visualizer || {}),
+            },
+            edge: {
+              ...DEFAULT_PREFERENCES.edge,
+              ...(ws.preferences?.edge || {}),
+              widgets: {
+                ...DEFAULT_PREFERENCES.edge.widgets,
+                ...(ws.preferences?.edge?.widgets || {}),
+              },
+            },
+          };
+          const autoStart = await bridge.getAutostart().catch(() => false);
+          mergedPrefs.startWithWindows = autoStart;
+          setPreferences(mergedPrefs);
+          void bridge.setMinimizeToTray(mergedPrefs.minimizeToTray);
+
+          const initialPreset =
+            normalizedPresets.find((p) => p.id === mergedPrefs.activePresetId) ||
+            normalizedPresets[0];
+          if (initialPreset) {
+            setProfile(cloneProfile(initialPreset.profile));
+            setSlotA(cloneProfile(initialPreset.profile));
+            setSlotB(cloneProfile(initialPreset.profile));
+          }
+
+          if (mergedPrefs.edge.autoRestore) {
+            void bridge
+              .openEdgeWindow({
+                monitorIndex: mergedPrefs.edge.monitorIndex,
+                borderless: mergedPrefs.edge.borderless,
+                alwaysOnTop: mergedPrefs.edge.alwaysOnTop,
+              })
+              .then(setEdgeStatus)
+              .catch(() => {});
+          }
+        } catch (e) {
+          console.error("Desktop workspace load error", e);
+        }
+        await refreshHardware();
+      } else {
+        // Browser runtime: load staged & validated localStorage workspace or clean defaults
+        const defaults = createDefaultBrowserWorkspace();
+        const loaded = loadBrowserWorkspace(
+          typeof window !== "undefined" ? window.localStorage : null,
+        );
         if (cancelled) return;
-        setPresets(ws.presets);
-        setHeadphones(ws.headphones);
-        setTargets(ws.targets);
-        setDeviceBindings(ws.deviceBindings);
-        setDashboardLayouts(ws.dashboardLayouts);
+        setRecoveryNotice(loaded.recovery);
+        if (loaded.recovery.recovered && loaded.recovery.message) {
+          notify(loaded.recovery.message, "warn");
+        }
+
+        const ws = loaded.workspace?.bundle ?? defaults;
+        const loadedPresets = ws.presets.length ? ws.presets : defaults.presets;
+        const loadedHeadphones = ws.headphones.length ? ws.headphones : defaults.headphones;
+        const loadedTargets = ws.targets.length ? ws.targets : defaults.targets;
+
+        setPresets(loadedPresets);
+        setHeadphones(loadedHeadphones);
+        setTargets(loadedTargets);
+        setDeviceBindings(ws.deviceBindings || []);
+        setDashboardLayouts(ws.dashboardLayouts || []);
+        setLocalLibrary(loaded.workspace?.library ?? []);
 
         const mergedPrefs: AppPreferences = {
           ...DEFAULT_PREFERENCES,
           ...ws.preferences,
-          dashboardWidgets:
-            ws.preferences?.dashboardWidgets?.length
-              ? ws.preferences.dashboardWidgets
-              : DEFAULT_DASHBOARD_WIDGETS,
+          firstRunCompleted: ws.preferences?.firstRunCompleted ?? true,
+          dashboardWidgets: ws.preferences?.dashboardWidgets?.length
+            ? ws.preferences.dashboardWidgets
+            : DEFAULT_DASHBOARD_WIDGETS,
           visualizer: {
             ...DEFAULT_PREFERENCES.visualizer,
             ...(ws.preferences?.visualizer || {}),
@@ -549,40 +635,60 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             },
           },
         };
-        const autoStart = await bridge.getAutostart().catch(() => false);
-        mergedPrefs.startWithWindows = autoStart;
         setPreferences(mergedPrefs);
-        void bridge.setMinimizeToTray(mergedPrefs.minimizeToTray);
 
-        const initialPreset =
-          ws.presets.find((p) => p.id === mergedPrefs.activePresetId) || ws.presets[0];
-        if (initialPreset) {
-          setProfile(cloneProfile(initialPreset.profile));
-          setSlotA(cloneProfile(initialPreset.profile));
-          setSlotB(cloneProfile(initialPreset.profile));
-        }
-
-        // Auto-restore Corsair XENEON EDGE companion if user opted in
-        if (mergedPrefs.edge.autoRestore) {
-          void bridge
-            .openEdgeWindow({
-              monitorIndex: mergedPrefs.edge.monitorIndex,
-              borderless: mergedPrefs.edge.borderless,
-              alwaysOnTop: mergedPrefs.edge.alwaysOnTop,
-            })
-            .then(setEdgeStatus)
-            .catch(() => {});
-        }
-      } catch (e) {
-        console.error("Workspace load error", e);
+        const activeProf =
+          loaded.workspace?.activeProfile ??
+          loadedPresets.find((p) => p.id === mergedPrefs.activePresetId)?.profile ??
+          loadedPresets[0]?.profile ??
+          createDefaultProfile();
+        setProfile(cloneProfile(activeProf));
+        setSlotA(cloneProfile(activeProf));
+        setSlotB(cloneProfile(activeProf));
       }
-      await refreshHardware();
+      if (!cancelled) setWorkspaceReady(true);
     }
     void boot();
     return () => {
       cancelled = true;
     };
-  }, [refreshHardware]);
+  }, [refreshHardware, notify]);
+
+  // Persist browser workspace safely through staged primary+pending+backup storage
+  useEffect(() => {
+    if (isDesktop || !workspaceReady || typeof window === "undefined") return;
+    const t = window.setTimeout(() => {
+      try {
+        saveBrowserWorkspace(window.localStorage, {
+          workspaceVersion: 2,
+          activeProfile: profile,
+          bundle: {
+            presets,
+            headphones,
+            targets,
+            deviceBindings,
+            dashboardLayouts,
+            preferences,
+          },
+          library: localLibrary,
+        });
+      } catch (e) {
+        console.warn("Could not save browser workspace:", e);
+      }
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [
+    isDesktop,
+    workspaceReady,
+    profile,
+    presets,
+    headphones,
+    targets,
+    deviceBindings,
+    dashboardLayouts,
+    preferences,
+    localLibrary,
+  ]);
 
   // Automatic device-profile recall when active Windows output device changes
   useEffect(() => {
@@ -603,27 +709,37 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [inventory?.defaultOutputId]);
 
-  // High-efficiency live telemetry polling (respects FPS cap & pauses cleanly when minimized)
+  // Live telemetry polling (Desktop Rust meters OR Browser Web Audio pre/post EQ meters)
   useEffect(() => {
-    if (!bridge.isTauri()) return;
     let active = true;
     let timer = 0;
     const poll = async () => {
       if (!active) return;
       if (!document.hidden) {
-        try {
-          const snap = await bridge.visualizerSnapshot();
+        const browserPlaying = browserHostRef.current?.getState().playing ?? false;
+        if (!isDesktop || browserPlaying) {
+          const frame = browserHostRef.current!.readTelemetry();
           if (active) {
-            setVisualizer(snap.visualizer);
-            setChainTelemetry(snap.chain);
-            setMeterSource(snap.meterSource || "idle");
-            if (snap.activeSampleRateHz && snap.activeSampleRateHz > 0) {
-              setActiveSampleRateHz(snap.activeSampleRateHz);
-            }
-            setSignalGenRunning(snap.signalGenRunning);
+            setVisualizer(frame.visualizer);
+            setChainTelemetry(frame.chain);
+            setMeterSource(frame.visualizer.available ? "browser-audio" : "idle");
+            if (frame.sampleRateHz > 0) setActiveSampleRateHz(frame.sampleRateHz);
           }
-        } catch {
-          // ignore transient poll errors
+        } else {
+          try {
+            const snap = await bridge.visualizerSnapshot();
+            if (active) {
+              setVisualizer(snap.visualizer);
+              setChainTelemetry(snap.chain);
+              setMeterSource(snap.meterSource || "idle");
+              if (snap.activeSampleRateHz && snap.activeSampleRateHz > 0) {
+                setActiveSampleRateHz(snap.activeSampleRateHz);
+              }
+              setSignalGenRunning(snap.signalGenRunning);
+            }
+          } catch {
+            // ignore transient poll errors
+          }
         }
       }
       const interval = Math.max(20, Math.round(1000 / Math.min(40, prefsRef.current.fpsCap || 30)));
@@ -634,11 +750,11 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       active = false;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [isDesktop]);
 
-  // Slower 1.5s poll for Windows audio sessions, GSMTC Now Playing, master volume, CPU/RAM
+  // Slower 1.4s poll for Windows audio sessions, GSMTC Now Playing, master volume, CPU/RAM
   useEffect(() => {
-    if (!bridge.isTauri()) return;
+    if (!isDesktop) return;
     const id = window.setInterval(async () => {
       if (document.hidden) return;
       const [vol, sess, media, res, st] = await Promise.allSettled([
@@ -655,11 +771,11 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (st.status === "fulfilled") setAudioStatus(st.value);
     }, 1400);
     return () => window.clearInterval(id);
-  }, []);
+  }, [isDesktop]);
 
   // Broadcast live state to Corsair XENEON EDGE companion window whenever key state changes
   useEffect(() => {
-    if (!bridge.isTauri()) return;
+    if (!isDesktop) return;
     const activeHp = headphones.find((h) => h.id === preferences.activeHeadphoneId) || null;
     const activeOut =
       inventory?.outputDevices.find((d) => d.id === inventory?.defaultOutputId) ||
@@ -685,6 +801,7 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       })
       .catch(() => {});
   }, [
+    isDesktop,
     profile.name,
     profile.dsp.enabled,
     preferences.activePresetId,
@@ -716,41 +833,56 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, true);
   }, [updateProfile]);
 
-  const setMasterVolume = useCallback(async (scalar?: number, muted?: boolean) => {
-    if (!bridge.isTauri()) {
-      setMasterVolumeState((prev) => ({
-        ...prev,
-        volumeScalar: scalar ?? prev.volumeScalar,
-        muted: muted ?? prev.muted,
-      }));
-      return;
-    }
-    try {
-      const next = await bridge.setMasterVolume(null, scalar ?? null, muted ?? null);
-      setMasterVolumeState(next);
-    } catch (e) {
-      notify(String(e), "warn");
-    }
-  }, [notify]);
+  const setMasterVolume = useCallback(
+    async (scalar?: number, muted?: boolean) => {
+      if (!bridge.isTauri()) {
+        setMasterVolumeState((prev) => {
+          const nextVol = scalar ?? prev.volumeScalar;
+          const nextMute = muted ?? prev.muted;
+          browserHostRef.current?.setVolume(nextVol, nextMute);
+          return { ...prev, volumeScalar: nextVol, muted: nextMute, available: true };
+        });
+        return;
+      }
+      try {
+        const next = await bridge.setMasterVolume(null, scalar ?? null, muted ?? null);
+        setMasterVolumeState(next);
+      } catch (e) {
+        notify(String(e), "warn");
+      }
+    },
+    [notify],
+  );
 
   const switchDefaultOutput = useCallback(
     async (deviceId: string) => {
-      if (!bridge.isTauri()) return;
+      if (!bridge.isTauri()) {
+        notify("Windows output switching is only available in the Windows desktop app.", "warn");
+        return;
+      }
+      const prevDeviceId = inventory?.defaultOutputId ?? null;
       try {
         await bridge.setDefaultDevice(deviceId);
         await bridge.visualizerSetDevice(deviceId);
+        // Bypass previously configured Direct APO endpoint when switching outputs (Audit #9)
+        if (directApoStatus?.active && prevDeviceId && prevDeviceId !== deviceId) {
+          await bridge
+            .applyDirectApo(profileRef.current, deviceId, prevDeviceId)
+            .then(setDirectApoStatus)
+            .catch(() => {});
+        }
         await refreshHardware();
         notify("Switched default Windows audio output", "safe");
       } catch (e) {
         notify(`Could not switch device: ${String(e)}`, "danger");
       }
     },
-    [refreshHardware, notify],
+    [inventory?.defaultOutputId, directApoStatus?.active, refreshHardware, notify],
   );
 
-  // Listen for actions triggered from System Tray or Corsair XENEON EDGE touchscreen!
+  // Listen for actions triggered from System Tray or Corsair XENEON EDGE touchscreen
   useEffect(() => {
-    if (!bridge.isTauri()) return;
+    if (!isDesktop) return;
     let unlistenTray: (() => void) | null = null;
     let unlistenEdge: (() => void) | null = null;
     listenEvent<{ type: string }>("uzjam:tray-action", (payload) => {
@@ -766,7 +898,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         void switchDefaultOutput(payload.value);
       } else if (payload.type === "setEdgeLayout" && typeof payload.value === "string") {
         updatePreferences({
-          edge: { ...prefsRef.current.edge, layout: payload.value as AppPreferences["edge"]["layout"] },
+          edge: {
+            ...prefsRef.current.edge,
+            layout: payload.value as AppPreferences["edge"]["layout"],
+          },
         });
       } else if (payload.type === "setEdgeBrightness" && typeof payload.value === "number") {
         updatePreferences({
@@ -780,24 +915,27 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       unlistenTray?.();
       unlistenEdge?.();
     };
-  }, [toggleDspBypass, selectPreset, switchDefaultOutput, updatePreferences]);
+  }, [isDesktop, toggleDspBypass, selectPreset, switchDefaultOutput, updatePreferences]);
 
-  // Global keyboard shortcuts (never steal focus from inputs/buttons!)
+  // Global keyboard shortcuts (never steal focus from inputs, buttons, or modal dialogs — Audit #27)
   useEffect(() => {
     const navKeys: Record<string, NavSection> = {
       "1": "dashboard",
       "2": "equalizer",
       "3": "dsp-rack",
       "4": "visualizers",
-      "5": "headphones",
-      "6": "devices",
-      "7": "mixer",
-      "8": "presets",
-      "9": "settings",
+      "5": "library",
+      "6": "headphones",
+      "7": "devices",
+      "8": "mixer",
+      "9": "presets",
+      "0": "settings",
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase() || "";
-      if (["input", "textarea", "select"].includes(tag)) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName?.toLowerCase() || "";
+      if (["input", "textarea", "select"].includes(tag) || el?.isContentEditable) return;
+      if (el?.closest('[role="dialog"]')) return;
       if (e.ctrlKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -810,9 +948,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return;
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (tag === "button" || tag === "a" || el?.getAttribute("role") === "button") return;
       if (navKeys[e.key]) {
         setNav(navKeys[e.key]);
-      } else if (e.key.toLowerCase() === "b" && tag !== "button") {
+      } else if (e.key.toLowerCase() === "b") {
         toggleDspBypass();
       }
     };
@@ -820,16 +959,91 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [undo, redo, toggleDspBypass]);
 
-  const savePresetEntry = useCallback(
-    async (entry: PresetEntry) => {
-      if (bridge.isTauri()) await bridge.savePreset(entry);
-      setPresets((prev) => {
-        const idx = prev.findIndex((p) => p.id === entry.id);
-        return idx >= 0 ? prev.map((p) => (p.id === entry.id ? entry : p)) : [...prev, entry];
-      });
+  // Local Audio Library & Browser Capture Actions
+  const importLocalAudioFiles = useCallback(
+    async (files: File[]) => {
+      if (!files.length) return;
+      const { tracks, addedCount, reconnectedCount } =
+        await browserHostRef.current!.importLocalFiles(files, libraryRef.current);
+      setLocalLibrary(tracks);
+      const parts: string[] = [];
+      if (addedCount > 0) parts.push(`added ${addedCount} track${addedCount > 1 ? "s" : ""}`);
+      if (reconnectedCount > 0)
+        parts.push(`reconnected ${reconnectedCount} existing track${reconnectedCount > 1 ? "s" : ""}`);
+      notify(`Local library updated (${parts.join(", ")})`, "safe");
     },
-    [],
+    [notify],
   );
+
+  const playLocalTrack = useCallback(
+    async (trackId: string) => {
+      const track = libraryRef.current.find((t) => t.id === trackId);
+      if (!track) return;
+      try {
+        await browserHostRef.current!.playTrack(track);
+      } catch (e) {
+        notify(String(e), "danger");
+      }
+    },
+    [notify],
+  );
+
+  const toggleLocalPlayPause = useCallback(async () => {
+    try {
+      await browserHostRef.current!.togglePlayPause();
+    } catch (e) {
+      notify(String(e), "danger");
+    }
+  }, [notify]);
+
+  const seekLocalTrack = useCallback((seconds: number) => {
+    browserHostRef.current!.seek(seconds);
+  }, []);
+
+  const stopLocalAudio = useCallback(() => {
+    browserHostRef.current!.stopFilePlayback();
+    browserHostRef.current!.stopTabCapture();
+    browserHostRef.current!.stopSignalGenerator();
+  }, []);
+
+  const removeLocalTrack = useCallback((trackId: string) => {
+    browserHostRef.current!.removeTrackFile(trackId);
+    setLocalLibrary((prev) => prev.filter((t) => t.id !== trackId));
+  }, []);
+
+  const clearLocalLibrary = useCallback(() => {
+    browserHostRef.current!.clearAllFiles();
+    setLocalLibrary([]);
+    notify("Cleared local audio library and released object URLs", "info");
+  }, [notify]);
+
+  const startBrowserTabCapture = useCallback(async () => {
+    try {
+      await browserHostRef.current!.startTabCapture();
+      notify("Browser tab audio routed through live Web Audio EQ & 5 ms limiter", "safe");
+    } catch (e) {
+      notify(String(e), "danger");
+    }
+  }, [notify]);
+
+  const stopBrowserTabCapture = useCallback(() => {
+    browserHostRef.current!.stopTabCapture();
+    notify("Stopped browser tab audio capture", "info");
+  }, [notify]);
+
+  const savePresetEntry = useCallback(async (entry: PresetEntry) => {
+    const validatedEntry: PresetEntry = {
+      ...entry,
+      profile: normalizeAndValidateProfile(entry.profile),
+    };
+    if (bridge.isTauri()) await bridge.savePreset(validatedEntry);
+    setPresets((prev) => {
+      const idx = prev.findIndex((p) => p.id === validatedEntry.id);
+      return idx >= 0
+        ? prev.map((p) => (p.id === validatedEntry.id ? validatedEntry : p))
+        : [...prev, validatedEntry];
+    });
+  }, []);
 
   const deletePresetEntry = useCallback(async (id: string) => {
     if (bridge.isTauri()) await bridge.deletePreset(id);
@@ -837,9 +1051,16 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const restoreDefaultPresets = useCallback(async () => {
-    if (!bridge.isTauri()) return;
-    const next = await bridge.restoreDefaultPresets();
-    setPresets(next);
+    if (bridge.isTauri()) {
+      const next = await bridge.restoreDefaultPresets();
+      setPresets(next.map((p) => ({ ...p, profile: normalizeAndValidateProfile(p.profile) })));
+    } else {
+      const builtins = createBuiltinPresets();
+      setPresets((prev) => {
+        const userPresets = prev.filter((p) => !p.isBuiltin);
+        return [...builtins, ...userPresets];
+      });
+    }
     notify("Built-in presets restored", "safe");
   }, [notify]);
 
@@ -902,7 +1123,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         auditionRef.current,
       );
       setEqApoStatus(st);
-      notify("Connected Equalizer APO Live System-Wide Bridge (config.txt backed up)", "safe");
+      notify(
+        "Equalizer APO Bridge configured (config.txt backed up; note runtime processing depends on Windows APO attachment)",
+        "safe",
+      );
     } catch (e) {
       notify(String(e), "danger");
     }
@@ -921,7 +1145,10 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const launchEdgeCompanion = useCallback(
     async (override?: Partial<AppPreferences["edge"]>) => {
-      if (!bridge.isTauri()) return;
+      if (!bridge.isTauri()) {
+        notify("Corsair XENEON EDGE multi-window companion requires the Windows desktop app.", "warn");
+        return;
+      }
       const cfg = { ...prefsRef.current.edge, ...(override || {}) };
       try {
         const st = await bridge.openEdgeWindow({
@@ -948,12 +1175,23 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSignalGenConfigState(cfg);
     if (bridge.isTauri()) {
       void bridge.signalGenUpdate(cfg).catch(() => {});
+    } else {
+      browserHostRef.current?.updateSignalGenerator(cfg);
     }
   }, []);
 
   const startSignalGen = useCallback(
     async (outputDeviceId?: string | null) => {
-      if (!bridge.isTauri()) return;
+      if (!bridge.isTauri()) {
+        try {
+          const sr = await browserHostRef.current!.startSignalGenerator(signalGenConfig);
+          setSignalGenRunning(true);
+          notify(`Browser test signal running through Web Audio EQ @ ${sr} Hz`, "safe");
+        } catch (e) {
+          notify(String(e), "danger");
+        }
+        return;
+      }
       try {
         const sr = await bridge.signalGenStart(
           outputDeviceId ?? null,
@@ -970,19 +1208,34 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const stopSignalGen = useCallback(async () => {
-    if (!bridge.isTauri()) return;
+    if (!bridge.isTauri()) {
+      browserHostRef.current!.stopSignalGenerator();
+      setSignalGenRunning(false);
+      notify("Test signal stopped", "info");
+      return;
+    }
     await bridge.signalGenStop();
     setSignalGenRunning(false);
     notify("Test signal stopped", "info");
   }, [notify]);
 
+  const resetVisualizerLoudness = useCallback(async () => {
+    browserHostRef.current?.resetMeters();
+    if (bridge.isTauri()) {
+      await bridge.visualizerResetLoudness();
+    }
+    notify("Reset loudness & peak meters", "info");
+  }, [notify]);
+
   return (
     <UzjamContext.Provider
       value={{
+        isDesktop,
         nav,
         setNav,
         toast,
         notify,
+        recoveryNotice,
         profile,
         updateProfile,
         replaceProfile,
@@ -1015,6 +1268,17 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveDeviceBinding,
         saveDashboardLayout,
         deleteDashboardLayout,
+        localLibrary,
+        browserPlayback,
+        importLocalAudioFiles,
+        playLocalTrack,
+        toggleLocalPlayPause,
+        seekLocalTrack,
+        stopLocalAudio,
+        removeLocalTrack,
+        clearLocalLibrary,
+        startBrowserTabCapture,
+        stopBrowserTabCapture,
         inventory,
         audioStatus,
         directApoStatus,
@@ -1045,6 +1309,7 @@ export const UzjamProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         startSignalGen,
         stopSignalGen,
         toggleDspBypass,
+        resetVisualizerLoudness,
       }}
     >
       {children}

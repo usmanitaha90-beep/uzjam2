@@ -17,6 +17,7 @@
   --text-muted: #667389;
   --accent: #3b82f6;
   --accent-bright: #60a5fa;
+  --accent-ink: #ffffff;
   --accent-dim: rgba(59, 130, 246, 0.16);
   --accent-warm: #e5a138;
   --graph-curve: #5ea8ff;
@@ -44,6 +45,7 @@
   --text-muted: #847059;
   --accent: #e0952b;
   --accent-bright: #f4bd60;
+  --accent-ink: #0a0806;
   --accent-dim: rgba(224, 149, 43, 0.18);
   --accent-warm: #d4713a;
   --graph-curve: #f2b44f;
@@ -71,6 +73,7 @@
   --text-muted: #5a6f8f;
   --accent: #00e5ff;
   --accent-bright: #67f3ff;
+  --accent-ink: #040810;
   --accent-dim: rgba(0, 229, 255, 0.14);
   --accent-warm: #ff2a85;
   --graph-curve: #00e5ff;
@@ -98,6 +101,7 @@
   --text-muted: #71717a;
   --accent: #e4e4e7;
   --accent-bright: #ffffff;
+  --accent-ink: #09090b;
   --accent-dim: rgba(255, 255, 255, 0.11);
   --accent-warm: #d4d4d8;
   --graph-curve: #e4e4e7;
@@ -111,30 +115,31 @@
 }
 
 [data-theme="light-studio"] {
-  --bg-chassis: #dde1e8;
-  --bg-rail: #e7eaf0;
-  --bg-panel: #f4f6f9;
-  --bg-panel-alt: #ffffff;
-  --bg-well: #e2e6ee;
+  --bg-chassis: #e8ecf2;
+  --bg-rail: #f1f4f8;
+  --bg-panel: #ffffff;
+  --bg-panel-alt: #f8fafc;
+  --bg-well: #eef2f7;
   --bg-elevated: #ffffff;
-  --border-subtle: rgba(15, 23, 42, 0.1);
-  --border-strong: rgba(15, 23, 42, 0.2);
-  --border-highlight: rgba(255, 255, 255, 0.9);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --border-highlight: rgba(255, 255, 255, 0.95);
   --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-secondary: #334155;
+  --text-muted: #475569;
   --accent: #2563eb;
   --accent-bright: #1d4ed8;
+  --accent-ink: #ffffff;
   --accent-dim: rgba(37, 99, 235, 0.12);
-  --accent-warm: #c27803;
+  --accent-warm: #b45309;
   --graph-curve: #2563eb;
-  --graph-requested: rgba(194, 120, 3, 0.72);
+  --graph-requested: rgba(180, 83, 9, 0.78);
   --safe: #15803d;
   --warn: #b45309;
   --danger: #dc2626;
-  --knob-body: linear-gradient(145deg, #ffffff, #d1d6e0);
+  --knob-body: linear-gradient(145deg, #ffffff, #d8dee8);
   --panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 100%);
-  --shadow-panel: 0 1px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-panel: 0 1px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 [data-theme="oled-black"] {
@@ -152,6 +157,7 @@
   --text-muted: #555e6e;
   --accent: #3b82f6;
   --accent-bright: #60a5fa;
+  --accent-ink: #ffffff;
   --accent-dim: rgba(59, 130, 246, 0.16);
   --accent-warm: #e5a138;
   --graph-curve: #60a5fa;
@@ -437,7 +443,16 @@ body,
 .uz-btn.primary {
   background: var(--accent);
   border-color: var(--accent-bright);
-  color: #06090e;
+  color: var(--accent-ink, #ffffff);
+}
+
+.uz-btn:focus-visible,
+.uz-nav-btn:focus-visible,
+.uz-seg button:focus-visible,
+.uz-input:focus-visible,
+.uz-select:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
 }
 
 .uz-btn.primary:hover:not(:disabled) {
@@ -460,9 +475,9 @@ body,
 }
 
 .uz-btn.sm {
-  height: 26px;
-  padding: 0 8px;
-  font-size: 11px;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
 }
 
 .uz-led {

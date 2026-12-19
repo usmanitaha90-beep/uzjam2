@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   Bookmark,
+  Disc3,
   Headphones,
   Layers,
   LayoutGrid,
@@ -23,6 +24,7 @@ import { EdgeSettingsView } from "./views/EdgeSettingsView";
 import { EqualizerView } from "./views/EqualizerView";
 import { FirstRunWizard } from "./views/FirstRunWizard";
 import { HeadphonesView } from "./views/HeadphonesView";
+import { LocalLibraryView } from "./views/LocalLibraryView";
 import { MixerView } from "./views/MixerView";
 import { PresetsView } from "./views/PresetsView";
 import { VisualizersView } from "./views/VisualizersView";
@@ -32,15 +34,17 @@ const NAV_ITEMS: { id: NavSection; label: string; key: string; icon: React.React
   { id: "equalizer", label: "Equalizer", key: "2", icon: <Sliders size={15} />, group: "Studio" },
   { id: "dsp-rack", label: "DSP Rack", key: "3", icon: <Layers size={15} />, group: "Studio" },
   { id: "visualizers", label: "Visualizers", key: "4", icon: <Activity size={15} />, group: "Studio" },
-  { id: "headphones", label: "Headphones", key: "5", icon: <Headphones size={15} />, group: "Hardware" },
-  { id: "devices", label: "Devices & Routing", key: "6", icon: <Usb size={15} />, group: "Hardware" },
-  { id: "mixer", label: "App Mixer", key: "7", icon: <SlidersHorizontal size={15} />, group: "Hardware" },
-  { id: "presets", label: "Presets", key: "8", icon: <Bookmark size={15} />, group: "System" },
-  { id: "settings", label: "EDGE & Settings", key: "9", icon: <Settings size={15} />, group: "System" },
+  { id: "library", label: "Local Library", key: "5", icon: <Disc3 size={15} />, group: "Studio" },
+  { id: "headphones", label: "Headphones", key: "6", icon: <Headphones size={15} />, group: "Hardware" },
+  { id: "devices", label: "Devices & Routing", key: "7", icon: <Usb size={15} />, group: "Hardware" },
+  { id: "mixer", label: "App Mixer", key: "8", icon: <SlidersHorizontal size={15} />, group: "Hardware" },
+  { id: "presets", label: "Presets", key: "9", icon: <Bookmark size={15} />, group: "System" },
+  { id: "settings", label: "EDGE & Settings", key: "0", icon: <Settings size={15} />, group: "System" },
 ];
 
 const WorkstationShell: React.FC = () => {
   const {
+    isDesktop,
     nav,
     setNav,
     profile,
@@ -53,6 +57,8 @@ const WorkstationShell: React.FC = () => {
     masterVolume,
     setMasterVolume,
     visualizer,
+    meterSource,
+    activeSampleRateHz,
     resources,
     edgeStatus,
     launchEdgeCompanion,
@@ -101,35 +107,45 @@ const WorkstationShell: React.FC = () => {
             ))}
           </select>
 
-          <span className={`uz-badge ${eqApoStatus?.linked || audioStatus?.running ? "safe" : ""}`}>
-            <span className={`uz-led ${eqApoStatus?.linked || audioStatus?.running ? "on" : "accent"}`} />
-            {eqApoStatus?.linked
-              ? "APO SYSTEM-WIDE"
+          <span className={`uz-badge ${audioStatus?.running || meterSource === "browser-audio" ? "safe" : eqApoStatus?.linked ? "warn" : ""}`}>
+            <span className={`uz-led ${audioStatus?.running || meterSource === "browser-audio" ? "on" : eqApoStatus?.linked ? "warn" : "accent"}`} />
+            {!isDesktop
+              ? "BROWSER WEB AUDIO"
               : audioStatus?.running
                 ? "WASAPI RUST DSP"
-                : "LOOPBACK MONITOR"}
+                : eqApoStatus?.linked
+                  ? "APO CONFIGURED (UNVERIFIED)"
+                  : "LOOPBACK MONITOR"}
           </span>
         </div>
 
         <div className="uz-topbar-right">
           <button
+            type="button"
             className={`uz-btn sm ${edgeStatus.open ? "active" : ""}`}
+            disabled={!isDesktop}
             onClick={() => void (edgeStatus.open ? closeEdgeCompanion() : launchEdgeCompanion())}
-            title="Toggle Corsair XENEON EDGE 2560×720 Companion Window"
+            title={
+              isDesktop
+                ? "Toggle Corsair XENEON EDGE 2560×720 Companion Window"
+                : "XENEON EDGE multi-window companion requires the Windows desktop app"
+            }
           >
             <Monitor size={13} /> {edgeStatus.open ? "EDGE Active" : "XENEON EDGE"}
           </button>
 
           <button
+            type="button"
             className={`uz-btn sm ${masterVolume.muted ? "danger" : ""}`}
             onClick={() => void setMasterVolume(undefined, !masterVolume.muted)}
-            title="Toggle Windows Master Mute"
+            title={isDesktop ? "Toggle Windows Master Mute" : "Toggle Browser Playback Mute"}
           >
             {masterVolume.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
             <span className="mono">{Math.round(masterVolume.volumeScalar * 100)}%</span>
           </button>
 
           <button
+            type="button"
             className={`uz-btn sm ${profile.dsp.enabled ? "primary" : ""}`}
             onClick={toggleDspBypass}
             title="Toggle DSP Bypass (B)"
@@ -147,6 +163,10 @@ const WorkstationShell: React.FC = () => {
             {NAV_ITEMS.filter((i) => i.group === group).map((item) => (
               <button
                 key={item.id}
+                type="button"
+                aria-label={`${item.label} (shortcut ${item.key})`}
+                aria-current={nav === item.id ? "page" : undefined}
+                title={`${item.label} (${item.key})`}
                 className={`uz-nav-btn ${nav === item.id ? "active" : ""}`}
                 onClick={() => setNav(item.id)}
               >
@@ -173,13 +193,13 @@ const WorkstationShell: React.FC = () => {
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
               }}
-              title={activeOut?.name || "Windows Default"}
+              title={isDesktop ? activeOut?.name || "Windows Default" : "Browser Web Audio Output"}
             >
-              {activeOut?.name || "Windows Default"}
+              {isDesktop ? activeOut?.name || "Windows Default" : "Browser Web Audio"}
             </div>
-            <div className="mono" style={{ fontSize: 10, color: "var(--text-secondary)", marginTop: 2 }}>
-              {((activeOut?.supportedSampleRates[0] || visualizer.sampleRateHz || 48000) / 1000).toFixed(1)} kHz ·{" "}
-              {activeOut?.supportedBitDepths[0] || 32}-bit
+            <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+              {((activeOut?.supportedSampleRates[0] || activeSampleRateHz || 48000) / 1000).toFixed(1)} kHz ·{" "}
+              {isDesktop ? `${activeOut?.supportedBitDepths[0] || 32}-bit` : "32-bit float"}
             </div>
           </div>
         </div>
@@ -191,6 +211,7 @@ const WorkstationShell: React.FC = () => {
         {nav === "equalizer" && <EqualizerView />}
         {nav === "dsp-rack" && <DspRackView />}
         {nav === "visualizers" && <VisualizersView />}
+        {nav === "library" && <LocalLibraryView />}
         {nav === "headphones" && <HeadphonesView />}
         {nav === "devices" && <DevicesRoutingView />}
         {nav === "mixer" && <MixerView />}
@@ -203,7 +224,7 @@ const WorkstationShell: React.FC = () => {
         <div className="uz-status-group">
           <span>
             <span className={`uz-led ${visualizer.available ? "on" : ""}`} style={{ marginRight: 6 }} />
-            TAP: {visualizer.available ? `${(visualizer.sampleRateHz / 1000).toFixed(1)} kHz` : "IDLE"}
+            METER: {meterSource.toUpperCase()} ({visualizer.available ? `${(activeSampleRateHz / 1000).toFixed(1)} kHz` : "IDLE"})
           </span>
           <span>
             LUFS: {visualizer.lufsMomentary > -69 ? `${visualizer.lufsMomentary.toFixed(1)}` : "−∞"}

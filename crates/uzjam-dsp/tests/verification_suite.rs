@@ -1,16 +1,19 @@
 //! Comprehensive mathematical & performance verification suite for UZjam 2.0 DSP.
 //! Tests real PCM output against exact mathematical expectations using generated Sine,
-//! Frequency Sweep, Pink Noise, White Noise, Silence, and Stereo L/R test signals.
+//! complete 2-second Frequency Sweeps, Pink Noise, White Noise, Silence, and complete
+//! 4-stage Stereo L/R/Phase test signals across 44.1 kHz, 48 kHz, and 96 kHz.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 use std::time::Instant;
 use uzjam_core::{
-    builtin_presets, export_equalizer_apo, parse_equalizer_apo, ChannelMode, DspSettings,
-    EqFilter, FilterKind, HeadroomMode, ProfileMetadata, UzjamProfile, PROFILE_SCHEMA_VERSION,
+    builtin_presets, export_equalizer_apo_effective, parse_equalizer_apo, ChannelMode,
+    ClippingPolicy, DspSettings, EqFilter, FilterKind, HeadroomMode, ProfileMetadata,
+    UzjamProfile, PROFILE_SCHEMA_VERSION,
 };
 use uzjam_dsp::{
-    analyze_headroom, DspChainProcessor, RealtimeAnalyzer, TestSignalConfig, TestSignalGenerator,
-    TestSignalKind,
+    analyze_headroom, analyze_profile, effective_channel_response_db, DspChainProcessor,
+    RealtimeAnalyzer, SharedChainMeter, TestSignalConfig, TestSignalGenerator, TestSignalKind,
 };
 
 fn flat_profile() -> UzjamProfile {
@@ -126,13 +129,133 @@ fn verifies_parametric_filters_notch_and_multislope_highpass_against_sine_waves(
 }
 
 #[test]
-fn verifies_log_sweep_white_noise_pink_noise_and_silence_stability() {
+fn verifies_smooth_mode_pcm_matches_analysis_for_graphic_eq_and_six_basic_tone_controls() {
+    let sr = 48_000.0;
+    let mut p = flat_profile();
+    p.dsp.headroom_mode = HeadroomMode::Manual;
+    p.dsp.clipping_policy = ClippingPolicy::Smooth;
+    p.dsp.manual_headroom_db = 3.0;
+    p.dsp.safety_margin_db = 0.3;
+    p.dsp.limiter_enabled = false;
+    p.dsp.chain.graphic_eq.enabled = true;
+    p.dsp.chain.graphic_eq.sub_bass_db = 8.0;
+    p.dsp.chain.graphic_eq.punch_db = 6.0;
+    p.dsp.chain.graphic_eq.warmth_db = -2.0;
+    p.dsp.chain.graphic_eq.vocal_focus_db = 5.0;
+    p.dsp.chain.graphic_eq.treble_energy_db = 4.0;
+    p.dsp.chain.graphic_eq.air_db = 5.0;
+    p.dsp.chain.graphic_eq.bands_db[5] = 4.0; // 1 kHz +4 dB
+
+    let analysis = analyze_profile(&p, sr, 240).unwrap();
+    assert!(
+        analysis.headroom.smoothing_factor < 0.8,
+        "expected Smooth mode to scale down positive boosts, got factor={}",
+        analysis.headroom.smoothing_factor
+    );
+
+    // Measure actual PCM sine transfer at multiple frequencies and compare directly against
+    // the exact effective response + effective preamp calculated by the analysis engine.
+    for freq in [55.0, 106.0, 230.0, 1_000.0, 2_300.0, 6_300.0, 12_000.0] {
+        let expected_eq_db = effective_channel_response_db(
+            &p,
+            sr,
+            freq,
+            ChannelMode::Stereo,
+            analysis.headroom.smoothing_factor,
+        )
+        .unwrap();
+        let expected_total_db = expected_eq_db + analysis.headroom.effective_preamp_db;
+        let (measured_l, measured_r) = measure_sine_gain_db(&p, freq, sr);
+        assert!(
+            (measured_l - expected_total_db).abs() < 0.15,
+            "Smooth PCM mismatch at {freq} Hz: measured={measured_l:+.3} dB vs analysis={expected_total_db:+.3} dB"
+        );
+        assert!(
+            (measured_r - expected_total_db).abs() < 0.15,
+            "Smooth PCM R mismatch at {freq} Hz: measured={measured_r:+.3} dB vs analysis={expected_total_db:+.3} dB"
+        );
+    }
+
+    // Verify Equalizer APO effective export emits the exact smoothed gains and effective preamp
+    let apo_txt = export_equalizer_apo_effective(
+        &p,
+        analysis.headroom.effective_preamp_db,
+        analysis.headroom.smoothing_factor,
+        None,
+        None,
+    );
+    assert!(apo_txt.contains(&format!("Preamp: {:.2} dB", analysis.headroom.effective_preamp_db)));
+    let parsed = parse_equalizer_apo(&apo_txt, "SmoothRoundtrip").unwrap();
+    assert!(parsed.filters.len() >= 7);
+}
+
+#[test]
+fn verifies_non_48khz_and_near_nyquist_edge_frequency_headroom_and_pcm() {
+    for sr in [44_100.0_f64, 96_000.0_f64] {
+        let mut p = flat_profile();
+        p.dsp.headroom_mode = HeadroomMode::Auto;
+        p.dsp.clipping_policy = ClippingPolicy::Auto;
+        p.dsp.safety_margin_db = 0.5;
+        p.dsp.limiter_enabled = false;
+        p.filters.push(EqFilter {
+            id: "edge-hs".into(),
+            enabled: true,
+            kind: FilterKind::HighShelf,
+            frequency_hz: 18_000.0,
+            gain_db: 18.0,
+            q: 0.707,
+            channel: ChannelMode::Stereo,
+            slope_db_per_oct: None,
+        });
+
+        let hr = analyze_headroom(&p, sr, 1024).unwrap();
+        assert!(
+            hr.predicted_over_db <= 0.01,
+            "sr={sr}: predicted_over_db={}",
+            hr.predicted_over_db
+        );
+        assert!(
+            hr.applied_headroom_db >= 18.0,
+            "sr={sr}: near-Nyquist shelf headroom too small: {}",
+            hr.applied_headroom_db
+        );
+
+        // Drive full-scale 0 dBFS sine near Nyquist (20 kHz @ 44.1 kHz, 35 kHz @ 96 kHz)
+        let test_freq = if sr < 50_000.0 { 20_000.0 } else { 35_000.0 };
+        let mut proc = DspChainProcessor::from_profile(&p, sr).unwrap();
+        let mut gen = TestSignalGenerator::new(
+            TestSignalConfig {
+                kind: TestSignalKind::Sine,
+                frequency_hz: test_freq,
+                level_dbfs: 0.0,
+                sweep_duration_secs: 1.0,
+            },
+            sr,
+        );
+        let frames = (sr * 0.25) as usize;
+        let mut buf = vec![0.0_f32; frames * 2];
+        gen.fill_interleaved_stereo(&mut buf);
+        proc.process_interleaved_stereo(&mut buf);
+        let max_abs = buf[frames..]
+            .iter()
+            .map(|s| s.abs())
+            .fold(0.0_f32, f32::max);
+        let peak_dbfs = 20.0 * f64::from(max_abs.max(1e-9)).log10();
+        assert!(
+            peak_dbfs <= -0.35,
+            "sr={sr} @ {test_freq} Hz exceeded headroom ceiling: {peak_dbfs:+.2} dBFS"
+        );
+    }
+}
+
+#[test]
+fn verifies_complete_two_second_log_sweep_four_stage_stereo_test_and_noise_stability() {
     let sr = 48_000.0;
     let presets = builtin_presets();
     assert_eq!(presets.len(), 13, "all 13 built-in Basic presets must exist");
 
-    // Silence must stay exact digital zero with -120 dBFS analyzer readout
-    let mut p_silence = presets[1].profile.clone(); // Deep Bass
+    // 1. Silence must stay exact digital zero with -120 dBFS analyzer readout
+    let p_silence = presets[1].profile.clone(); // Deep Bass
     let mut proc = DspChainProcessor::from_profile(&p_silence, sr).unwrap();
     let mut buf = vec![0.0_f32; 8192];
     proc.process_interleaved_stereo(&mut buf);
@@ -143,20 +266,88 @@ fn verifies_log_sweep_white_noise_pink_noise_and_silence_stability() {
     assert_eq!(snap.peak_dbfs, [-120.0, -120.0]);
     assert_eq!(snap.clipped_samples, 0);
 
-    // Every single built-in preset must handle a full 0 dBFS log sweep + pink/white noise cleanly with Auto headroom
+    // 2. Verify every single stage of the complete 4.0-second StereoTest (192,000 frames @ 48 kHz)
+    {
+        let mut gen = TestSignalGenerator::new(
+            TestSignalConfig {
+                kind: TestSignalKind::StereoTest,
+                frequency_hz: 1_000.0,
+                level_dbfs: -6.0,
+                sweep_duration_secs: 4.0,
+            },
+            sr,
+        );
+        let stage_frames = sr as usize; // 1.0 second = 48,000 frames per stage
+        let mut stage_buf = vec![0.0_f32; stage_frames * 2];
+
+        // Stage 0 (0..1s): Left-only 440 Hz
+        gen.fill_interleaved_stereo(&mut stage_buf);
+        let mut l_pk = 0.0_f32;
+        let mut r_pk = 0.0_f32;
+        for f in stage_buf.chunks_exact(2) {
+            l_pk = l_pk.max(f[0].abs());
+            r_pk = r_pk.max(f[1].abs());
+        }
+        assert!(l_pk > 0.45 && r_pk < 1e-6, "Stage 0 (Left only): L={l_pk}, R={r_pk}");
+
+        // Stage 1 (1..2s): Right-only 660 Hz
+        gen.fill_interleaved_stereo(&mut stage_buf);
+        l_pk = 0.0;
+        r_pk = 0.0;
+        for f in stage_buf.chunks_exact(2) {
+            l_pk = l_pk.max(f[0].abs());
+            r_pk = r_pk.max(f[1].abs());
+        }
+        assert!(r_pk > 0.45 && l_pk < 1e-6, "Stage 1 (Right only): L={l_pk}, R={r_pk}");
+
+        // Stage 2 (2..3s): In-phase Both (L == R)
+        gen.fill_interleaved_stereo(&mut stage_buf);
+        let mut dot = 0.0_f64;
+        let mut e_l = 0.0_f64;
+        let mut e_r = 0.0_f64;
+        for f in stage_buf.chunks_exact(2) {
+            dot += f64::from(f[0]) * f64::from(f[1]);
+            e_l += f64::from(f[0]) * f64::from(f[0]);
+            e_r += f64::from(f[1]) * f64::from(f[1]);
+        }
+        let corr_in = dot / (e_l * e_r).sqrt().max(1e-12);
+        assert!(corr_in > 0.99, "Stage 2 (In-phase) correlation={corr_in}");
+
+        // Stage 3 (3..4s): Out-of-phase (L == -R)
+        gen.fill_interleaved_stereo(&mut stage_buf);
+        dot = 0.0;
+        e_l = 0.0;
+        e_r = 0.0;
+        for f in stage_buf.chunks_exact(2) {
+            dot += f64::from(f[0]) * f64::from(f[1]);
+            e_l += f64::from(f[0]) * f64::from(f[0]);
+            e_r += f64::from(f[1]) * f64::from(f[1]);
+        }
+        let corr_out = dot / (e_l * e_r).sqrt().max(1e-12);
+        assert!(corr_out < -0.99, "Stage 3 (Out-of-phase) correlation={corr_out}");
+    }
+
+    // 3. Process the COMPLETE 2.0-second log sweep (96,000 frames @ 48 kHz, input -3.0 dBFS)
+    // and full 1.0-second noise bursts across all 13 built-in presets with Auto headroom + limiter.
+    let block_frames = 512usize;
+    let mut block = vec![0.0_f32; block_frames * 2];
     for preset in &presets {
         let mut prof = preset.profile.clone();
         prof.dsp.headroom_mode = HeadroomMode::Auto;
         prof.dsp.limiter_enabled = true;
         let hr = analyze_headroom(&prof, sr, 1024).unwrap();
-        assert!(hr.predicted_over_db <= 0.01, "preset {} had predicted_over={}", preset.name, hr.predicted_over_db);
+        assert!(
+            hr.predicted_over_db <= 0.01,
+            "preset {} had predicted_over={}",
+            preset.name,
+            hr.predicted_over_db
+        );
 
         let mut chain = DspChainProcessor::from_profile(&prof, sr).unwrap();
-        for kind in [
-            TestSignalKind::LogSweep,
-            TestSignalKind::PinkNoise,
-            TestSignalKind::WhiteNoise,
-            TestSignalKind::StereoTest,
+        for (kind, total_frames) in [
+            (TestSignalKind::LogSweep, (sr * 2.0) as usize), // Full 2.0s = 96,000 frames
+            (TestSignalKind::PinkNoise, (sr * 1.0) as usize), // Full 1.0s = 48,000 frames
+            (TestSignalKind::WhiteNoise, (sr * 1.0) as usize), // Full 1.0s = 48,000 frames
         ] {
             let mut gen = TestSignalGenerator::new(
                 TestSignalConfig {
@@ -167,24 +358,77 @@ fn verifies_log_sweep_white_noise_pink_noise_and_silence_stability() {
                 },
                 sr,
             );
-            let mut block = vec![0.0_f32; 4096 * 2];
-            gen.fill_interleaved_stereo(&mut block);
-            chain.process_interleaved_stereo(&mut block);
-            let max_abs = block.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
+            let mut processed = 0usize;
+            let mut max_abs = 0.0_f32;
+            while processed < total_frames {
+                let take = block_frames.min(total_frames - processed);
+                let slice = &mut block[..take * 2];
+                gen.fill_interleaved_stereo(slice);
+                chain.process_interleaved_stereo(slice);
+                for &s in slice.iter() {
+                    assert!(s.is_finite(), "preset {} produced non-finite sample in {:?}", preset.name, kind);
+                    max_abs = max_abs.max(s.abs());
+                }
+                processed += take;
+            }
             assert!(
-                block.iter().all(|s| s.is_finite()) && max_abs <= 1.0,
-                "preset {} failed {:?} with max={max_abs}",
+                max_abs <= 1.0,
+                "preset {} failed {:?} (input -3.0 dBFS, {total_frames} frames) with max={max_abs}",
                 preset.name,
                 kind
             );
         }
     }
+}
 
-    // Verify APO round-trip preserves filters cleanly
-    p_silence.dsp.preamp_db = -3.5;
-    let apo = export_equalizer_apo(&p_silence, -3.5, None);
-    let parsed = parse_equalizer_apo(&apo, "Roundtrip").unwrap();
-    assert!(!parsed.filters.is_empty());
+#[test]
+fn verifies_frame_processing_populates_live_chain_telemetry() {
+    let sr = 48_000.0;
+    let mut p = flat_profile();
+    p.dsp.headroom_mode = HeadroomMode::Off;
+    p.dsp.preamp_db = 6.0;
+    p.dsp.safety_margin_db = 1.0;
+    p.dsp.limiter_enabled = true;
+    p.dsp.chain.compressor.enabled = true;
+    p.dsp.chain.compressor.threshold_db = -20.0;
+    p.dsp.chain.compressor.ratio = 4.0;
+    p.dsp.chain.compressor.attack_ms = 1.0;
+
+    let meter = Arc::new(SharedChainMeter::new());
+    let mut proc = DspChainProcessor::from_profile_with_meter(&p, sr, Some(Arc::clone(&meter))).unwrap();
+    let mut gen = TestSignalGenerator::new(
+        TestSignalConfig {
+            kind: TestSignalKind::Sine,
+            frequency_hz: 1_000.0,
+            level_dbfs: -3.0,
+            sweep_duration_secs: 1.0,
+        },
+        sr,
+    );
+
+    // Process frame-by-frame (same path used by WASAPI & Extension AudioProcessor callback)
+    let mut in_peak = [0.0_f32; 2];
+    let mut out_peak = [0.0_f32; 2];
+    for _ in 0..4800 {
+        let (il, ir) = gen.next_stereo_frame();
+        in_peak[0] = in_peak[0].max(il.abs());
+        in_peak[1] = in_peak[1].max(ir.abs());
+        let (ol, or) = proc.process_stereo_frame(il, ir);
+        out_peak[0] = out_peak[0].max(ol.abs());
+        out_peak[1] = out_peak[1].max(or.abs());
+    }
+    meter.record_block(
+        in_peak,
+        out_peak,
+        proc.compressor_gain_reduction_db() as f32,
+        proc.limiter_gain_reduction_db() as f32,
+    );
+
+    let snap = meter.snapshot();
+    assert!(snap.input_peak_dbfs[0] > -4.0 && snap.input_peak_dbfs[0] < -2.0);
+    assert!(snap.output_peak_dbfs[0] <= -0.95);
+    assert!(snap.compressor_gr_db < -1.0, "expected real compressor GR, got {}", snap.compressor_gr_db);
+    assert!(snap.latency_frames > 0, "expected 5 ms limiter latency frames");
 }
 
 #[test]

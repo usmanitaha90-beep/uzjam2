@@ -29,6 +29,7 @@ import { DEFAULT_DASHBOARD_WIDGETS, type DashboardWidgetConfig } from "../types/
 
 export const DashboardView: React.FC = () => {
   const {
+    isDesktop,
     profile,
     analysis,
     presets,
@@ -49,6 +50,9 @@ export const DashboardView: React.FC = () => {
     resources,
     visualizer,
     chainTelemetry,
+    meterSource,
+    activeSampleRateHz,
+    toggleLocalPlayPause,
     selectPreset,
     toggleDspBypass,
     setNav,
@@ -57,6 +61,7 @@ export const DashboardView: React.FC = () => {
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [newLayoutName, setNewLayoutName] = useState("");
+  const [dashMeterView, setDashMeterView] = useState<"pro-spectrum" | "classic-vu">("pro-spectrum");
 
   const widgets = preferences.dashboardWidgets?.length
     ? preferences.dashboardWidgets
@@ -328,16 +333,28 @@ export const DashboardView: React.FC = () => {
           <section key={w.id} className={`uz-panel ${spanClass}`}>
             <div className="uz-panel-header">
               <span className="uz-panel-title">
-                <Activity size={13} /> Real-Time Frequency Spectrum
+                <Activity size={13} /> {dashMeterView === "pro-spectrum" ? "Real-Time Frequency Spectrum" : "Analog Studio VU Meter"}
               </span>
               {controls || (
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                    {visualizer.lufsMomentary > -69
-                      ? `${visualizer.lufsMomentary.toFixed(1)} LUFS`
-                      : "SILENT"}
-                  </span>
-                  <button className="uz-btn sm" onClick={() => setNav("visualizers")}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <span className="uz-badge">{meterSource.toUpperCase()}</span>
+                  <div className="uz-seg" role="group" aria-label="Dashboard VU or Spectrum switch">
+                    <button
+                      type="button"
+                      className={dashMeterView === "pro-spectrum" ? "active" : ""}
+                      onClick={() => setDashMeterView("pro-spectrum")}
+                    >
+                      Spectrum
+                    </button>
+                    <button
+                      type="button"
+                      className={dashMeterView === "classic-vu" ? "active" : ""}
+                      onClick={() => setDashMeterView("classic-vu")}
+                    >
+                      VU
+                    </button>
+                  </div>
+                  <button type="button" className="uz-btn sm" onClick={() => setNav("visualizers")}>
                     14 Modes
                   </button>
                 </div>
@@ -349,7 +366,7 @@ export const DashboardView: React.FC = () => {
                 ...preferences.visualizer,
                 colorScheme: preferences.meterStyle,
               }}
-              modeOverride="pro-spectrum"
+              modeOverride={dashMeterView}
               height={138}
               compact
             />
@@ -431,13 +448,34 @@ export const DashboardView: React.FC = () => {
                 </div>
               </div>
               <div style={{ display: "flex", gap: 4 }}>
-                <button className="uz-btn sm" aria-label="Previous track" onClick={() => void bridge.sendMediaCommand("previous")}>
+                <button
+                  type="button"
+                  className="uz-btn sm"
+                  disabled={!isDesktop}
+                  aria-label="Previous track"
+                  onClick={() => void bridge.sendMediaCommand("previous")}
+                >
                   <SkipBack size={13} />
                 </button>
-                <button className="uz-btn sm primary" aria-label="Play or pause" onClick={() => void bridge.sendMediaCommand("play_pause")}>
+                <button
+                  type="button"
+                  className="uz-btn sm primary"
+                  aria-label="Play or pause"
+                  onClick={() =>
+                    isDesktop
+                      ? void bridge.sendMediaCommand("play_pause")
+                      : void toggleLocalPlayPause()
+                  }
+                >
                   {mediaInfo.playing ? <Pause size={13} /> : <Play size={13} />}
                 </button>
-                <button className="uz-btn sm" aria-label="Next track" onClick={() => void bridge.sendMediaCommand("next")}>
+                <button
+                  type="button"
+                  className="uz-btn sm"
+                  disabled={!isDesktop}
+                  aria-label="Next track"
+                  onClick={() => void bridge.sendMediaCommand("next")}
+                >
                   <SkipForward size={13} />
                 </button>
               </div>
@@ -477,7 +515,7 @@ export const DashboardView: React.FC = () => {
                 <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
                   {audioStatus?.running
                     ? `${audioStatus.estimatedLatencyMs.toFixed(1)} ms`
-                    : `${((chainTelemetry.latencyFrames / 48000) * 1000).toFixed(1)} ms`}
+                    : `${((chainTelemetry.latencyFrames / Math.max(8000, activeSampleRateHz)) * 1000).toFixed(1)} ms`}
                 </div>
               </div>
               <div className="uz-well">

@@ -12,11 +12,19 @@ import {
   Usb,
 } from "lucide-react";
 import { bridge } from "../api/bridge";
+import { ROUTE_CAPABILITY_MATRIX, type CapabilitySupport } from "../state/routeCapabilities";
 import { useUzjam } from "../state/useUzjamStore";
 import type { TestSignalKind } from "../types/uzjam";
 
+function supportBadge(status: CapabilitySupport): { cls: string; label: string } {
+  if (status === "full") return { cls: "safe", label: "YES" };
+  if (status === "partial") return { cls: "warn", label: "PARTIAL" };
+  return { cls: "danger", label: "NO" };
+}
+
 export const DevicesRoutingView: React.FC = () => {
   const {
+    isDesktop,
     inventory,
     audioStatus,
     directApoStatus,
@@ -37,6 +45,7 @@ export const DevicesRoutingView: React.FC = () => {
     setSignalGenConfig,
     startSignalGen,
     stopSignalGen,
+    setNav,
     notify,
   } = useUzjam();
 
@@ -96,50 +105,75 @@ export const DevicesRoutingView: React.FC = () => {
             </div>
           </div>
         </div>
-        <button className="uz-btn sm" onClick={() => void refreshHardware()}>
-          <RefreshCw size={13} /> Refresh Devices
+        <button type="button" className="uz-btn sm" disabled={!isDesktop} onClick={() => void refreshHardware()}>
+          <RefreshCw size={13} /> {isDesktop ? "Refresh Devices" : "Windows Desktop Only"}
         </button>
       </div>
+
+      {!isDesktop && (
+        <div className="uz-panel" style={{ borderColor: "var(--accent)", flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 12.5 }}>
+            <strong>Browser Web Audio Mode:</strong> Windows Core Audio device enumeration, WASAPI routing, and Equalizer APO are only available in the Windows desktop app. In this browser session, use <strong>Local Library &amp; Browser Tab Capture</strong> or the <strong>Web Audio Test Signal Generator</strong> below.
+          </div>
+          <button type="button" className="uz-btn sm primary" onClick={() => setNav("library")}>
+            Open Local Library &amp; Tab Capture
+          </button>
+        </div>
+      )}
 
       {/* System-Wide Processing Integration Options */}
       <div className="uz-grid-2">
         {/* 1. Equalizer APO Live System-Wide Bridge */}
-        <section className="uz-panel">
+        <section className="uz-panel" style={{ opacity: isDesktop ? 1 : 0.6 }}>
           <div className="uz-panel-header">
             <span className="uz-panel-title">System-Wide EQ: Equalizer APO Live Bridge</span>
-            <span className={`uz-badge ${eqApoStatus?.linked ? "safe" : eqApoStatus?.installed ? "accent" : "warn"}`}>
-              <span className={`uz-led ${eqApoStatus?.linked ? "on" : eqApoStatus?.installed ? "accent" : "warn"}`} />
-              {eqApoStatus?.linked ? "CONNECTED" : eqApoStatus?.installed ? "DETECTED" : "NOT INSTALLED"}
+            <span className={`uz-badge ${eqApoStatus?.linked ? "warn" : eqApoStatus?.installed ? "accent" : "warn"}`}>
+              <span className={`uz-led ${eqApoStatus?.linked ? "warn" : eqApoStatus?.installed ? "accent" : "warn"}`} />
+              {!isDesktop
+                ? "DESKTOP ONLY"
+                : eqApoStatus?.linked
+                  ? "CONFIGURED (UNVERIFIED)"
+                  : eqApoStatus?.installed
+                    ? "DETECTED"
+                    : "NOT INSTALLED"}
             </span>
           </div>
           <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)", lineHeight: 1.45 }}>
             {eqApoStatus?.statusDetail ||
-              "Processes system-wide Windows audio (Chrome, Edge, Firefox, Spotify, YouTube, Games) via your installed Equalizer APO without virtual cables."}
+              "Writes UZjam's effective EQ config to Equalizer APO. Connecting a config file does NOT verify that Windows is invoking Equalizer APO on the selected endpoint (exclusive/offload apps or disabled audio enhancements bypass APOs)."}
           </p>
+          {eqApoStatus?.unsupportedModules && eqApoStatus.unsupportedModules.length > 0 && (
+            <div className="uz-well" style={{ borderColor: "var(--warn)", fontSize: 11.5, color: "var(--warn)" }}>
+              <strong>Active modules NOT applied by Equalizer APO:</strong>{" "}
+              {eqApoStatus.unsupportedModules.join(", ")}. Use WASAPI Rust DSP Router for full chain playback.
+            </div>
+          )}
           <div className="uz-well mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
             Config: {eqApoStatus?.configPath || "C:\\Program Files\\EqualizerAPO\\config\\config.txt"}
             <br />
-            Backup status: {eqApoStatus?.backupExists ? "config.uzjam.backup.txt preserved" : "Backup created automatically on Connect"}
+            Runtime verification: {eqApoStatus?.runtimeVerified ? "Verified" : "Unverified (config file sync only)"} · Backup:{" "}
+            {eqApoStatus?.backupExists ? "config.uzjam.backup.txt preserved" : "Created on Connect"}
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {eqApoStatus?.linked ? (
-              <button className="uz-btn danger" onClick={() => void disconnectEqApo()}>
+              <button type="button" className="uz-btn danger" disabled={!isDesktop} onClick={() => void disconnectEqApo()}>
                 <Unlink2 size={13} /> Disconnect Bridge
               </button>
             ) : (
               <button
+                type="button"
                 className="uz-btn primary"
-                disabled={!eqApoStatus?.installed}
+                disabled={!isDesktop || !eqApoStatus?.installed}
                 onClick={() => void connectEqApo()}
               >
-                <Link2 size={13} /> Connect Live System-Wide EQ
+                <Link2 size={13} /> Connect Equalizer APO Bridge
               </button>
             )}
           </div>
         </section>
 
         {/* 2. Native WASAPI Source -> Full 11-Stage Rust DSP -> Output Router */}
-        <section className="uz-panel">
+        <section className="uz-panel" style={{ opacity: isDesktop ? 1 : 0.6 }}>
           <div className="uz-panel-header">
             <span className="uz-panel-title">WASAPI Full Rust DSP Router (All 11 Modules)</span>
             <span className={`uz-badge ${audioStatus?.running ? "safe" : ""}`}>
@@ -185,11 +219,11 @@ export const DevicesRoutingView: React.FC = () => {
             </select>
             <div style={{ display: "flex", gap: 6 }}>
               {audioStatus?.running ? (
-                <button className="uz-btn danger" onClick={() => void handleStopWasapiRoute()}>
+                <button type="button" className="uz-btn danger" disabled={!isDesktop} onClick={() => void handleStopWasapiRoute()}>
                   <Square size={12} /> Stop Route
                 </button>
               ) : (
-                <button className="uz-btn primary" onClick={() => void handleStartWasapiRoute()}>
+                <button type="button" className="uz-btn primary" disabled={!isDesktop} onClick={() => void handleStartWasapiRoute()}>
                   <Play size={12} /> Start Rust DSP Route
                 </button>
               )}
@@ -394,6 +428,66 @@ export const DevicesRoutingView: React.FC = () => {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* Authoritative Audio Route Capability Matrix */}
+      <section className="uz-panel">
+        <div className="uz-panel-header">
+          <span className="uz-panel-title">Audio Route Capability Matrix (Honest Feature Parity)</span>
+          <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+            Exact processing capabilities across all 5 audio routes · No silent feature omissions
+          </span>
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: 11.5,
+              textAlign: "left",
+            }}
+          >
+            <thead>
+              <tr style={{ borderBottom: "1px solid var(--border-strong)", color: "var(--text-secondary)" }}>
+                <th style={{ padding: "7px 8px" }}>Capability</th>
+                <th style={{ padding: "7px 8px" }}>Browser Web Audio</th>
+                <th style={{ padding: "7px 8px" }}>WASAPI Rust DSP</th>
+                <th style={{ padding: "7px 8px" }}>Chrome→Desktop</th>
+                <th style={{ padding: "7px 8px" }}>UZjam Endpoint APO</th>
+                <th style={{ padding: "7px 8px" }}>Equalizer APO Bridge</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ROUTE_CAPABILITY_MATRIX.map((row) => {
+                const cells = [
+                  row.browser,
+                  row.wasapi,
+                  row.chromeDesktop,
+                  row.nativeApo,
+                  row.equalizerApo,
+                ];
+                return (
+                  <tr key={row.capability} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                    <td style={{ padding: "7px 8px", fontWeight: 600 }}>{row.capability}</td>
+                    {cells.map((cell, i) => {
+                      const b = supportBadge(cell.status);
+                      return (
+                        <td key={i} style={{ padding: "7px 8px", verticalAlign: "top" }}>
+                          <span className={`uz-badge ${b.cls}`} style={{ marginBottom: 3 }}>
+                            {b.label}
+                          </span>
+                          <div style={{ fontSize: 10.5, color: "var(--text-secondary)", lineHeight: 1.35 }}>
+                            {cell.note}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </section>
 

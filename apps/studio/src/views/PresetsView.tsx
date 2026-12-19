@@ -11,6 +11,10 @@ import {
   Trash2,
 } from "lucide-react";
 import { bridge } from "../api/bridge";
+import {
+  normalizeAndValidateProfile,
+  parseAndValidateImportedProfileJson,
+} from "../state/profileValidation";
 import { useUzjam } from "../state/useUzjamStore";
 import type { PresetEntry, UzjamProfile } from "../types/uzjam";
 
@@ -26,9 +30,12 @@ function downloadText(filename: string, text: string, mime = "application/json")
 
 export const PresetsView: React.FC = () => {
   const {
+    isDesktop,
     presets,
     profile,
     preferences,
+    auditionFilterId,
+    activeSampleRateHz,
     selectPreset,
     savePresetEntry,
     deletePresetEntry,
@@ -64,21 +71,26 @@ export const PresetsView: React.FC = () => {
   const handleSaveCurrent = async () => {
     const name = newName.trim() || `${profile.name} Copy`;
     const id = `user-${Date.now().toString(36)}`;
-    const copy: UzjamProfile = JSON.parse(JSON.stringify(profile));
-    copy.id = id;
-    copy.name = name;
+    const copy = normalizeAndValidateProfile({
+      ...JSON.parse(JSON.stringify(profile)),
+      id,
+      name,
+    });
     await savePresetEntry({
       id,
       name,
       category: newCategory,
-      description: `User-saved profile (${copy.filters.length} parametric filters, ${copy.dsp.chain.graphicEq.enabled ? "10-band GEQ active" : "GEQ flat"}).`,
+      description: `User-saved profile (${copy.filters.length} parametric filters, ${copy.dsp.bankLayout ?? 10}-band layout, ${copy.dsp.chain.graphicEq.enabled ? "10-band GEQ active" : "GEQ flat"}).`,
       isBuiltin: false,
       isFavorite: false,
       profile: copy,
     });
     updatePreferences({ activePresetId: id });
     setNewName("");
-    notify(`Saved preset "${name}" to local SQLite library`, "safe");
+    notify(
+      `Saved preset "${name}" to ${isDesktop ? "local SQLite library" : "browser local storage"}`,
+      "safe",
+    );
   };
 
   const handleImportFile = async (file: File) => {
@@ -86,31 +98,34 @@ export const PresetsView: React.FC = () => {
       const text = await file.text();
       let importedProfile: UzjamProfile;
       if (file.name.toLowerCase().endsWith(".json")) {
-        const parsed = JSON.parse(text);
-        importedProfile = (parsed.profile || parsed) as UzjamProfile;
-        if (!importedProfile || !Array.isArray(importedProfile.filters)) {
-          throw new Error("Invalid .uzjam.json preset file.");
-        }
+        // Strict canonical validation + explicit v1->chain migration BEFORE mutating state or storage
+        importedProfile = parseAndValidateImportedProfileJson(text);
       } else {
-        importedProfile = await bridge.parseAutoEq(text, file.name.replace(/\.[^.]+$/, ""));
+        const parsedApo = await bridge.parseAutoEq(text, file.name.replace(/\.[^.]+$/, ""));
+        importedProfile = normalizeAndValidateProfile(parsedApo);
       }
       const id = `imp-${Date.now().toString(36)}`;
-      importedProfile.id = id;
-      const entry: PresetEntry = {
+      const normalized = normalizeAndValidateProfile({
+        ...importedProfile,
         id,
         name: importedProfile.name || file.name.replace(/\.[^.]+$/, ""),
+      });
+      const entry: PresetEntry = {
+        id,
+        name: normalized.name,
         category: "Imported",
-        description: `Imported from ${file.name}`,
+        description: `Imported from ${file.name} (${normalized.filters.length} filters preserved losslessly)`,
         isBuiltin: false,
         isFavorite: false,
-        profile: importedProfile,
+        profile: normalized,
       };
       await savePresetEntry(entry);
-      replaceProfile(importedProfile, true);
+      replaceProfile(normalized, true);
       updatePreferences({ activePresetId: id });
-      notify(`Imported preset "${entry.name}"`, "safe");
+      notify(`Imported & validated preset "${entry.name}"`, "safe");
     } catch (e) {
-      notify(String(e), "danger");
+      // Invalid imports never mutate active profile or storage
+      notify(`Import rejected (workspace preserved): ${String(e)}`, "danger");
     }
   };
 
@@ -137,25 +152,33 @@ export const PresetsView: React.FC = () => {
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void handleImportFile(f);
+                e.target.value = "";
               }}
             />
           </label>
           <button
+            type="button"
             className="uz-btn sm"
             onClick={() => downloadText(`${profile.name.replace(/\s+/g, "-")}.uzjam.json`, JSON.stringify(profile, null, 2))}
           >
             <Download size={13} /> Export JSON
           </button>
           <button
+            type="button"
             className="uz-btn sm"
             onClick={async () => {
-              const txt = await bridge.exportAutoEq(profile, null);
+              const txt = await bridge.exportAutoEq(
+                profile,
+                null,
+                activeSampleRateHz,
+                auditionFilterId,
+              );
               downloadText(`${profile.name.replace(/\s+/g, "-")}-apo.txt`, txt, "text/plain");
             }}
           >
             <Download size={13} /> Export APO .txt
           </button>
-          <button className="uz-btn sm" onClick={() => void restoreDefaultPresets()}>
+          <button type="button" className="uz-btn sm" onClick={() => void restoreDefaultPresets()}>
             <RotateCcw size={13} /> Restore Defaults
           </button>
         </div>

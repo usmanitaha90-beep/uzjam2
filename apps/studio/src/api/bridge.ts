@@ -1,3 +1,9 @@
+import {
+  computeBrowserAnalysis,
+  exportAutoEqText,
+  parseAutoEqText,
+  parseMeasurementText,
+} from "../state/profileValidation";
 import type {
   AppAudioSession,
   CurvePoint,
@@ -83,29 +89,78 @@ export const bridge = {
   savePreferences: (preferences: Record<string, unknown>) =>
     invoke<void>("db_save_preferences", { preferences }),
 
-  // DSP Analysis, AutoEQ & Self-Test
-  analyzeProfile: (profile: UzjamProfile, sampleRateHz = 48000, pointCount = 260) =>
-    invoke<FullDspAnalysis>("dsp_analyze_profile", {
-      profile,
+  // DSP Analysis, AutoEQ & Self-Test (portable fallback via @uzjam/engine-client in browser)
+  analyzeProfile: async (
+    profile: UzjamProfile,
+    sampleRateHz = 48000,
+    pointCount = 260,
+    auditionFilterId: string | null = null,
+  ) => {
+    if (!isTauriRuntime()) {
+      return computeBrowserAnalysis(profile, sampleRateHz, pointCount, auditionFilterId);
+    }
+    const effectiveProfile: UzjamProfile = auditionFilterId
+      ? {
+          ...profile,
+          dsp: {
+            ...profile.dsp,
+            chain: {
+              ...profile.dsp.chain,
+              graphicEq: { ...profile.dsp.chain.graphicEq, enabled: false },
+            },
+          },
+          filters: profile.filters.map((f) => ({
+            ...f,
+            enabled: f.id === auditionFilterId && f.enabled,
+          })),
+        }
+      : profile;
+    return invoke<FullDspAnalysis>("dsp_analyze_profile", {
+      profile: effectiveProfile,
       sampleRateHz,
       pointCount,
-    }),
-  parseAutoEq: (text: string, name: string) =>
-    invoke<UzjamProfile>("dsp_parse_autoeq", { text, name }),
-  exportAutoEq: (
+    });
+  },
+  parseAutoEq: async (text: string, name: string) => {
+    if (!isTauriRuntime()) {
+      return parseAutoEqText(text, name);
+    }
+    return invoke<UzjamProfile>("dsp_parse_autoeq", { text, name });
+  },
+  exportAutoEq: async (
     profile: UzjamProfile,
     deviceSelector?: string | null,
     sampleRateHz?: number | null,
     auditionFilterId?: string | null,
-  ) =>
-    invoke<string>("dsp_export_autoeq", {
+  ) => {
+    if (!isTauriRuntime()) {
+      const res = await computeBrowserAnalysis(
+        profile,
+        sampleRateHz ?? 48000,
+        240,
+        auditionFilterId ?? null,
+      );
+      return exportAutoEqText(
+        profile,
+        res.analysis.headroom.effectivePreampDb,
+        res.analysis.headroom.smoothingFactor,
+        auditionFilterId ?? null,
+        deviceSelector ?? null,
+      );
+    }
+    return invoke<string>("dsp_export_autoeq", {
       profile,
       sampleRateHz: sampleRateHz ?? null,
       auditionFilterId: auditionFilterId ?? null,
       deviceSelector: deviceSelector ?? null,
-    }),
-  parseMeasurement: (text: string, sourceLabel: string) =>
-    invoke<MeasurementDataset>("dsp_parse_measurement", { text, sourceLabel }),
+    });
+  },
+  parseMeasurement: async (text: string, sourceLabel: string) => {
+    if (!isTauriRuntime()) {
+      return parseMeasurementText(text, sourceLabel);
+    }
+    return invoke<MeasurementDataset>("dsp_parse_measurement", { text, sourceLabel });
+  },
   smoothCurve: (points: CurvePoint[], mode: SmoothingMode) =>
     invoke<CurvePoint[]>("dsp_smooth_curve", { points, mode }),
   loadConvolutionWav: (filePath: string) =>

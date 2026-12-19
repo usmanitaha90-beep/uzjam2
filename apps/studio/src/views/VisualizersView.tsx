@@ -24,13 +24,36 @@ const VISUALIZER_MODES: { id: VisualizerModeId; name: string; group: string }[] 
 ];
 
 export const VisualizersView: React.FC = () => {
-  const { visualizer, preferences, updatePreferences, inventory, notify } = useUzjam();
+  const {
+    isDesktop,
+    visualizer,
+    chainTelemetry,
+    meterSource,
+    preferences,
+    updatePreferences,
+    inventory,
+    resetVisualizerLoudness,
+    notify,
+  } = useUzjam();
   const [expanded, setExpanded] = useState(false);
   const cfg = preferences.visualizer;
 
   const setViz = (patch: Partial<VisualizerConfig>) => {
     updatePreferences({ visualizer: { ...cfg, ...patch } });
   };
+
+  const meterSourceLabel =
+    meterSource === "dsp-route"
+      ? "PROCESSED DSP OUTPUT (WASAPI / EXTENSION)"
+      : meterSource === "signal-generator"
+        ? "TEST SIGNAL GENERATOR (POST-DSP)"
+        : meterSource === "browser-audio"
+          ? "BROWSER WEB AUDIO (PRE/POST EQ)"
+          : meterSource === "loopback-monitor"
+            ? "WINDOWS LOOPBACK TAP (MONITOR ONLY — NOT DSP GR)"
+            : "METERS IDLE (NO ACTIVE STREAM)";
+
+  const isVuMode = cfg.mode === "classic-vu" || cfg.mode === "dual-mono-vu" || cfg.mode === "vintage-amp";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap)" }}>
@@ -39,35 +62,62 @@ export const VisualizersView: React.FC = () => {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <Activity size={16} color="var(--accent-bright)" />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>Audio Visualization Engine (14 Modes)</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Driven by real live WASAPI loopback capture · Works independently of DSP bypass · Pauses automatically when minimized
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 700, fontSize: 14 }}>Audio Visualization Engine (14 Modes)</span>
+              <span className={`uz-badge ${meterSource === "dsp-route" || meterSource === "browser-audio" ? "safe" : meterSource === "loopback-monitor" ? "accent" : ""}`}>
+                {meterSourceLabel}
+              </span>
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+              Clearly distinguishes Pre-EQ Input, Post-EQ Output, and Windows Loopback Monitor · Pauses automatically when minimized
             </div>
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <select
-            className="uz-select"
-            aria-label="Loopback monitor device"
-            onChange={(e) => {
-              const id = e.target.value || null;
-              void bridge.visualizerSetDevice(id).then(() => notify("Updated loopback visualizer capture target", "safe"));
-            }}
-          >
-            <option value="">Monitor: Follow Windows Default</option>
-            {(inventory?.outputDevices || []).map((d) => (
-              <option key={d.id} value={d.id}>
-                Monitor: {d.name}
-              </option>
-            ))}
-          </select>
+          {/* Requested Quick VU / Spectrum Switch */}
+          <div className="uz-seg" role="group" aria-label="Quick meter switch">
+            <button
+              type="button"
+              className={isVuMode ? "active" : ""}
+              onClick={() => setViz({ mode: "classic-vu" })}
+            >
+              VU Meter
+            </button>
+            <button
+              type="button"
+              className={!isVuMode ? "active" : ""}
+              onClick={() => setViz({ mode: "pro-spectrum" })}
+            >
+              Spectrum
+            </button>
+          </div>
+          {isDesktop && (
+            <select
+              className="uz-select"
+              aria-label="Loopback monitor device"
+              onChange={(e) => {
+                const id = e.target.value || null;
+                void bridge
+                  .visualizerSetDevice(id)
+                  .then(() => notify("Updated loopback visualizer capture target", "safe"));
+              }}
+            >
+              <option value="">Monitor: Follow Windows Default</option>
+              {(inventory?.outputDevices || []).map((d) => (
+                <option key={d.id} value={d.id}>
+                  Monitor: {d.name}
+                </option>
+              ))}
+            </select>
+          )}
           <button
+            type="button"
             className="uz-btn sm"
-            onClick={() => void bridge.visualizerResetLoudness().then(() => notify("Reset integrated LUFS meter", "info"))}
+            onClick={() => void resetVisualizerLoudness()}
           >
             <RotateCcw size={12} /> Reset LUFS
           </button>
-          <button className="uz-btn sm" onClick={() => setExpanded((v) => !v)}>
+          <button type="button" className="uz-btn sm" onClick={() => setExpanded((v) => !v)}>
             {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />} {expanded ? "Standard" : "Theater"}
           </button>
         </div>
@@ -93,12 +143,30 @@ export const VisualizersView: React.FC = () => {
         <VisualizerCanvas snapshot={visualizer} config={cfg} height={expanded ? 470 : 310} />
         <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10, paddingTop: 6, fontSize: 11.5 }} className="mono">
           <span>
+            IN PEAK (PRE-EQ):{" "}
+            <strong>
+              {meterSource === "dsp-route" || meterSource === "signal-generator" || meterSource === "browser-audio"
+                ? chainTelemetry.inputPeakDbfs[0] > -90
+                  ? `${chainTelemetry.inputPeakDbfs[0].toFixed(1)} dBFS`
+                  : "−∞"
+                : "N/A (Loopback)"}
+            </strong>
+          </span>
+          <span>
             VU (300ms): L <strong>{visualizer.vuDb[0] > -39 ? `${visualizer.vuDb[0].toFixed(1)} VU` : "−∞"}</strong> / R{" "}
             <strong>{visualizer.vuDb[1] > -39 ? `${visualizer.vuDb[1].toFixed(1)} VU` : "−∞"}</strong>
           </span>
           <span>
-            PEAK: L <strong>{visualizer.peakDbfs[0] > -90 ? `${visualizer.peakDbfs[0].toFixed(1)}` : "−∞"}</strong> / R{" "}
+            OUT PEAK: L <strong>{visualizer.peakDbfs[0] > -90 ? `${visualizer.peakDbfs[0].toFixed(1)}` : "−∞"}</strong> / R{" "}
             <strong>{visualizer.peakDbfs[1] > -90 ? `${visualizer.peakDbfs[1].toFixed(1)}` : "−∞"} dBFS</strong>
+          </span>
+          <span>
+            COMP / LIM GR:{" "}
+            <strong>
+              {meterSource === "dsp-route" || meterSource === "signal-generator" || meterSource === "browser-audio"
+                ? `${chainTelemetry.compressorGrDb.toFixed(1)} / ${chainTelemetry.limiterGrDb.toFixed(1)} dB`
+                : "N/A"}
+            </strong>
           </span>
           <span>
             LUFS (M/S/I): <strong>{visualizer.lufsMomentary > -69 ? visualizer.lufsMomentary.toFixed(1) : "−∞"}</strong> /{" "}
