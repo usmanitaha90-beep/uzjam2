@@ -1,69 +1,56 @@
-# UZjam 2.0 Testing & Verification Plan
+# UZjam 2.0 Testing & Verification Record
 
-> **Important distinction:** During the fixes-first implementation phase, only **compilation, TypeScript typechecking, Vite production bundling, JSON Schema validation, and static frontend-boundary checks** were executed. Full behavioral test execution, live browser/desktop listening, hardware validation, and release-mode benchmarking belong to the **subsequent testing phase**.
+Recorded **19 December 2026** against branch `uzjam-2.0`, commit **`f573c258e8fb73e7ec56ea2186a099778a389ba1`** (`f573c25`).
 
-## 1. Checks Already Run During Implementation
+## 1. Automated Verification Results (All Executed & Passing)
 
-Recorded against `uzjam-2.0`:
-- `cargo check --workspace --all-targets` — passed (0 errors, 0 warnings)
-- `npm run typecheck` (`@uzjam/contract`, `@uzjam/engine-client`, `apps/studio`) — passed (0 errors)
-- `npm run build:studio` (`vite build`) — passed (confirmed `dist/audio/limiter-worklet.js` present)
-- `npm run validate:schema` — passed
-- `npm run check:frontend-boundary` — passed across `apps/web/src/app.js` and all 25 `apps/studio/src/` TypeScript files
-- `esbuild` syntax parse check on `apps/studio/test/studio-integration.test.ts` — passed
+| Command | Scope | Outcome |
+| --- | --- | --- |
+| `npm run typecheck` | `@uzjam/contract`, `@uzjam/engine-client`, `apps/studio` | **PASS** (0 errors) |
+| `npm run test:engine` | Contract adapters, RBJ DSP, DC→Nyquist headroom, 5 ms browser limiter, preset files | **PASS** (23/23) |
+| `npm run test:studio` | Light mode default, 6 tone controls, 10/15/30 layouts, 4 clipping policies, legacy v1 migration, backup recovery, reconnect, tab capture, 5-route matrix | **PASS** (8/8) |
+| `npm run test:web` | Legacy web UI, live faders, persistence, recovery, session flush | **PASS** (23/23) |
+| `npm run test:extension` | Chrome MV3 permission boundary, bounded PCM transport, audio worklet | **PASS** (20/20) |
+| `npm run test:dsp-reference` | Reference biquad & response checks | **PASS** |
+| `npm run check:frontend-boundary` | Enforces engine-owned DSP math across `apps/web/src/app.js` + all 25 `apps/studio/src/` files | **PASS** |
+| `npm run validate:schema` | Draft 2020-12 JSON Schema validation | **PASS** |
+| `cargo fmt --all -- --check` | Workspace Rust formatting | **PASS** |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Strict Rust 1.98 lints across all crates & tests | **PASS** (0 warnings) |
+| `cargo test --workspace --all-targets` | `uzjam-apo-ffi` (8), `uzjam-audio` (15), `uzjam-core` (4), `uzjam-desktop` (9), `uzjam-dsp` (25), `verification_suite` (6) | **PASS** (67/67) |
+| `cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture` | Full 2.0 s sweep (96k frames @ -3 dBFS), 4-stage `StereoTest` (192k frames), Smooth PCM parity (< 0.15 dB), 44.1/96 kHz edge headroom, 10 s full-chain soak | **PASS** (6/6 in 0.20 s) |
+| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-apo.ps1` | C++ `uzjam_endpoint_apo.dll` + `apo_smoke.exe` COM, format, latency & DSP smoke test | **PASS** |
+| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall` | Full validation + Windows 2.0.0 release executable, NSIS installer, extension ZIP, APO staging & SHA-256 checksums | **PASS** (2m 28s) |
 
-## 2. Automated Regression Suites Prepared for the Testing Phase
+## 2. Measured Performance Benchmarks (`f573c25`, Windows 11 x64, 16 logical cores)
 
-Run all suites and record exact commit SHA, commands, and pass/fail outcomes:
+- **10-Second Full-Chain Rust DSP Soak (Release Mode):**
+  - Stimulus: 480,000 stereo frames @ 48 kHz (`256`-frame blocks) through **20 Parametric EQ + 10 Graphic EQ + Bass Enhancer + BS2B Crossfeed + Stereo Width + Soft-Knee Compressor + 5 ms 4× Look-Ahead Limiter**.
+  - Measured execution time: **`63.74 ms` (`0.64%` of 1 CPU core)**.
+- **Compiled Release Desktop Binary Idle Footprint (`uzjam.exe --minimized`):**
+  - Measured 5-second idle CPU: **`0.23%`** (target `< 2%`).
+  - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**).
+  - WebView2 child Working Set: **`118.79 MB`**.
+  - Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
 
-```powershell
-# Rust workspace unit + integration + DSP mathematical verification tests
-cargo test --workspace --all-targets
+## 3. Live Browser Studio Interactive QA Results (`http://localhost:5173/`)
 
-# Release-mode DSP soak & throughput benchmark
-cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture
+Verified via live browser session (zero console errors):
+1. **Fresh Session & Light Mode:** `document.documentElement.dataset.theme === "light-studio"`, `"BROWSER WEB AUDIO"` topbar badge, disabled `"XENEON EDGE"` button, crisp contrast across Dashboard cards and meters.
+2. **EQ Studio Basic Mode:** All 6 Basic tone controls (`SUB-BASS`, `PUNCH`, `WARMTH`, `VOCAL FOCUS`, `TREBLE ENERGY`, `AIR`), integrated Profile Dock, `"Underlying Advanced tuning active"` banner on `Deep Bass`, `Save As` → `Cancel` creates zero presets (Audit #26), all 4 clipping policies (`Auto`, `Smooth`, `Curve`, `Allow clipping`) + Allow-clipping disclaimer clearing limiter + re-enabling limiter transitioning policy cleanly to `Curve`, and `10-Band Faders` ↔ `Live Curve Graph` switch.
+3. **EQ Studio Advanced Mode:** Explicit `10-Band`, `15-Band`, `30-Band` layouts (no 20-band template), `15-Band` destructive conversion modal + `Restore Previous Tuning`, unclamped numeric entry (`+26 dB`) immediately updating headroom (`−5.58 dB` → `−29.85 dB`), and direct `Manual Headroom (dB)` entry in Advanced mode.
+4. **Local Library, Devices & Routing, DSP Rack & Visualizers:** Zero fictional demo tracks; 5-route Capability Matrix rendered; Windows-only buttons cleanly disabled; Browser Test Signal Generator transitions `GENERATING` + `METER: BROWSER-AUDIO (48.0 kHz)` and clears back to `IDLE` on Stop; per-module `NOT APPLIED ON BROWSER WEB AUDIO` warnings in DSP Rack; `VU Meter` / `Spectrum` quick switch functional.
+5. **Theme Persistence:** Switching to `Reference Studio` persisted `data-theme="reference-studio"` across full page reload.
+*(Two polish items discovered during live QA — suppressing the Windows-only First Run Wizard on fresh browser loads and letting `RotaryKnob` display exact unclamped values above `±24 dB` — were fixed and committed in `f573c25`.)*
 
-# TypeScript contract, engine-client, Studio integration, legacy web, Chrome extension, DSP ref & boundary checks
-npm test
-npm run validate:schema
-```
+## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261219-071123/`)
 
-### What the Prepared Automated Suites Cover
-- **`crates/uzjam-dsp/tests/verification_suite.rs`**:
-  - Parametric peak (+8.5 dB @ 2.5 kHz), deep notch (> 35 dB attenuation), and 12 vs 24 dB/oct high-pass slope verification against sine PCM.
-  - **Smooth-mode PCM-vs-analysis parity** across Graphic EQ + all 6 Basic tone controls (`Sub-bass`, `Punch`, `Warmth`, `Vocal focus`, `Treble energy`, `Air`) within `±0.15 dB`.
-  - **Non-48 kHz sample rates (`44.1 kHz`, `96 kHz`)** and near-Nyquist shelf (`18 kHz` +18 dB) full-bandwidth headroom & PCM ceiling verification.
-  - **Complete 2.0-second Log Sweep (`96,000` frames @ 48 kHz, `-3.0 dBFS` input)**, full 1.0-second Pink/White noise across all 13 built-in presets, and **complete 4.0-second `StereoTest` (`192,000` frames)** verifying all 4 stages (Left-only, Right-only, In-phase, Out-of-phase).
-  - Live frame-by-frame (`process_stereo_frame`) `SharedChainMeter` peak & compressor/limiter GR verification.
-  - 10-second full-chain soak (`480,000` frames @ 48 kHz, 20 PEQ + 10 GEQ + Bass + Crossfeed + Width + Comp + Limiter).
-- **`src-tauri/src/audio_host.rs` & `extension_bridge.rs`**:
-  - Live profile updates retained for exact route recovery (both running and idle/disconnected); rejected invalid updates preserve prior valid recovery profile.
-  - `LiveEqProcessor::process` populates `SharedChainMeter` and post-DSP `RealtimeAnalyzer`.
-  - Incomplete WebSocket bridge handshake bounded before authentication.
-- **`apps/studio/test/studio-integration.test.ts`**:
-  - Light mode default & explicit user theme persistence.
-  - Exact 6 Basic tone controls + shared engine Smooth parity.
-  - Explicit 10/15/30-band layouts & `bankLayout` persistence.
-  - All 4 clipping policies (`Allow clipping` clears auto headroom + limiter; re-enabling limiter updates policy cleanly).
-  - Lossless legacy v1 import migration (without `dsp.chain`), all 8 filter kinds, unclamped finite values, rejection of malformed JSON / `schemaVersion: 999` / duplicate filter IDs, and staged backup recovery.
-  - Local file reconnection without duplication & strict `getDisplayMedia` suppression/surface verification.
-  - 5-route capability matrix & per-module warnings.
+Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`):
+- `UZjam_2.0.0_x64-setup.exe` (`3.42 MiB`) — SHA-256: `8b7f9e38999c775410f5169c5dfa4c8ebcd2ddb61e01e996ae87688a494675aa`
+- `uzjam.exe` (`14.35 MB`) — SHA-256: `14d177a89aaedf2e6914c2d05c39de3d5faefe8836ee22e9866772ff5763c985`
+- `uzjam-tab-audio-extension.zip` (`11.7 KB`) — SHA-256: `3efb39daa349375883a17d43b1f7da18965fe2ddf4973d570ada3828cda6b773`
 
-## 3. Manual, Browser, Listening & Hardware Validation Checklist (Testing Phase)
+## 5. Remaining Manual, Hardware & External Validation Gaps
 
-1. **Browser Studio Session (`npm run dev:studio`)**:
-   - Fresh profile opens in Light Studio theme; switching to dark theme persists on reload.
-   - Load local FLAC/WAV/MP3 tracks in Local Library; verify parsed title/artist/album/cover art; test playback, seeking, EQ changes, 5 ms limiter toggle, and pre/post-EQ meters; reload and reconnect file without duplicates.
-   - Verify Browser Tab Capture requires confirmed local-audio suppression and cancels cleanly if stopped mid-prompt.
-   - Test corrupt/unsupported audio file error message, Save Profile Cancel/Close buttons, keyboard navigation, and invalid JSON import rejection.
-2. **Windows 11 Desktop Session (`npm run desktop:dev`)**:
-   - Device switching (including external USB DAC such as Topping DX5 II), automatic device-profile recall, per-app session mixer levels/mute, GSMTC Now Playing transport.
-   - Hardware Test Signal Generator through live Rust DSP; verify L/R meters, VU/Spectrum switch, and `meterSource` badge transitions (`SIGNAL GENERATOR` → `LOOPBACK MONITOR` / `IDLE`).
-   - WASAPI Rust DSP route start/stop/unplug-recovery (verify latest EQ profile restores on reconnect) and Chrome Exact-Tab Bridge end-to-end capture.
-   - Equalizer APO Live Bridge (opt-in only when authorized): confirm `config.uzjam.backup.txt` creation, effective smoothed filter export, honest `unverified` badge, and clean disconnect restoration.
-   - **Corsair XENEON EDGE (`2560 × 720`)**: launch companion window onto `2560 × 720` display, test Hybrid / Spectrum / Dual-VU layouts, touch presets/bypass/volume/output switching, brightness dimmer, and real-time sync with main window.
-   - Measure actual idle CPU %, active 60/30/15 FPS CPU %, minimized pause behavior, and RAM usage against targets (< 2% idle CPU, < 250 MB RAM) and record measured numbers — never estimate.
-3. **External Conformance Remaining Open**:
-   - Formal ITU-R BS.1770-4 / EBU R128 true-peak conformance measurement.
-   - Long-duration (hours) USB DAC clock-drift soak.
-   - Signed installer/uninstaller & Microsoft-signed APO installation verification.
+1. **Physical Hardware Listening & Soak:** Audible listening checks on external USB DAC (Topping DX5 II), WASAPI capture/output unplug recovery, prolonged clock-drift soak, and physical touch verification on Corsair XENEON EDGE (`2560 × 720`).
+2. **Manual Browser Media & Chrome Extension Tests:** Importing tagged FLAC/MP3/WAV and corrupt audio files via OS file picker, live Chrome `Load unpacked` extension tab capture, and optional user-authorized Equalizer APO listening test.
+3. **External Release Gates (`docs/RELEASE_GATES.md`):** Authenticode signing, Microsoft-signed/device-associated APO driver package, Chrome Web Store publication, ITU-R BS.1770 / EBU R128 true-peak conformance measurement, and non-Windows native adapters.
