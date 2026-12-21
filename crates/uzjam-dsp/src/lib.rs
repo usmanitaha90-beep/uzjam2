@@ -1,6 +1,7 @@
 pub mod chain;
 pub mod metering;
 pub mod signal_gen;
+pub mod true_peak;
 
 pub use chain::{
     parse_wav_impulse_response, DspChainProcessor, DspChainTelemetry, SharedChainMeter,
@@ -10,6 +11,7 @@ pub use metering::{
     ANALYZER_WAVEFORM_FRAMES,
 };
 pub use signal_gen::{TestSignalConfig, TestSignalGenerator, TestSignalKind};
+pub use true_peak::{TruePeakDetector4x, TRUE_PEAK_GROUP_DELAY_SAMPLES, TRUE_PEAK_TAPS_PER_PHASE};
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -24,7 +26,6 @@ pub(crate) const HEADROOM_SCAN_POINTS: usize = 1024;
 const SMOOTHING_SEARCH_STEPS: usize = 24;
 const LIMITER_LOOKAHEAD_MS: f64 = 5.0;
 const LIMITER_RELEASE_MS: f64 = 80.0;
-const LIMITER_OVERSAMPLE_FACTOR: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BiquadCoefficients {
@@ -141,8 +142,8 @@ pub(crate) struct StereoLimiter {
     write_index: usize,
     sample_index: u64,
     peak_window: VecDeque<(u64, f64)>,
-    detector_left: [f64; 4],
-    detector_right: [f64; 4],
+    true_peak_left: TruePeakDetector4x,
+    true_peak_right: TruePeakDetector4x,
     gain: f64,
     release_coefficient: f64,
 }
@@ -150,12 +151,14 @@ pub(crate) struct StereoLimiter {
 impl StereoLimiter {
     pub(crate) fn new(enabled: bool, safety_margin_db: f64, sample_rate_hz: f64) -> Self {
         let lookahead_frames = if enabled {
-            (sample_rate_hz * LIMITER_LOOKAHEAD_MS / 1_000.0).round() as usize
+            (sample_rate_hz * LIMITER_LOOKAHEAD_MS / 1_000.0)
+                .round()
+                .max((TRUE_PEAK_GROUP_DELAY_SAMPLES + 10) as f64) as usize
         } else {
             0
         };
         let release_frames = (sample_rate_hz * LIMITER_RELEASE_MS / 1_000.0).max(1.0);
-        let mut peak_window = VecDeque::with_capacity(lookahead_frames.saturating_add(2));
+        let mut peak_window = VecDeque::with_capacity(lookahead_frames.saturating_add(4));
         peak_window.clear();
         Self {
             enabled,
@@ -164,8 +167,8 @@ impl StereoLimiter {
             write_index: 0,
             sample_index: 0,
             peak_window,
-            detector_left: [0.0; 4],
-            detector_right: [0.0; 4],
+            true_peak_left: TruePeakDetector4x::new(),
+            true_peak_right: TruePeakDetector4x::new(),
             gain: 1.0,
             release_coefficient: (-1.0 / release_frames).exp(),
         }
@@ -192,14 +195,18 @@ impl StereoLimiter {
             return (left, right);
         }
 
-        self.detector_left.rotate_left(1);
-        self.detector_right.rotate_left(1);
-        self.detector_left[3] = finite_f64(left);
-        self.detector_right[3] = finite_f64(right);
-        let detected_peak = interpolated_peak(self.detector_left)
-            .max(interpolated_peak(self.detector_right))
-            .max((left as f64).abs())
-            .max((right as f64).abs());
+        let l_f64 = finite_f64(left);
+        let r_f64 = finite_f64(right);
+        // 48-tap 4x polyphase FIR true peak for the interval [n - 6, n - 5].
+        // Since lookahead >= 16 frames (240 frames @ 48 kHz), the detected true peak
+        // enters the monotonic lookahead window (D - 6) frames before x[n - 6] exits.
+        let detected_peak = self
+            .true_peak_left
+            .push_sample(l_f64)
+            .max(self.true_peak_right.push_sample(r_f64));
+        let peak_time = self
+            .sample_index
+            .saturating_sub(TRUE_PEAK_GROUP_DELAY_SAMPLES as u64);
 
         while self
             .peak_window
@@ -208,8 +215,7 @@ impl StereoLimiter {
         {
             self.peak_window.pop_back();
         }
-        self.peak_window
-            .push_back((self.sample_index, detected_peak));
+        self.peak_window.push_back((peak_time, detected_peak));
 
         let delayed = self.delay[self.write_index];
         self.delay[self.write_index] = [left, right];
@@ -220,7 +226,7 @@ impl StereoLimiter {
             while self
                 .peak_window
                 .front()
-                .is_some_and(|(index, _)| *index < output_index)
+                .is_some_and(|(index, _)| *index < output_index.saturating_sub(1))
             {
                 self.peak_window.pop_front();
             }
@@ -254,23 +260,6 @@ fn finite_f64(sample: f32) -> f64 {
     } else {
         0.0
     }
-}
-
-fn interpolated_peak(samples: [f64; 4]) -> f64 {
-    let [p0, p1, p2, p3] = samples;
-    let mut peak = p1.abs().max(p2.abs());
-    for phase in 1..LIMITER_OVERSAMPLE_FACTOR {
-        let t = phase as f64 / LIMITER_OVERSAMPLE_FACTOR as f64;
-        let t2 = t * t;
-        let t3 = t2 * t;
-        let interpolated = 0.5
-            * (2.0 * p1
-                + (-p0 + p2) * t
-                + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
-        peak = peak.max(interpolated.abs());
-    }
-    peak
 }
 
 #[derive(Debug, Clone)]
@@ -1348,7 +1337,7 @@ mod tests {
 
         let ceiling = db_to_linear(-1.0) as f32;
         let mut maximum = 0.0_f32;
-        for _ in 0..2_000 {
+        for _ in 0..8_000 {
             let (left, right) = processor.process_stereo_frame(0.9, -0.9);
             maximum = maximum.max(left.abs()).max(right.abs());
         }

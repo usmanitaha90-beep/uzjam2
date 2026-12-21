@@ -14,6 +14,7 @@ use uzjam_core::{
 use uzjam_dsp::{
     analyze_headroom, analyze_profile, effective_channel_response_db, DspChainProcessor,
     RealtimeAnalyzer, SharedChainMeter, TestSignalConfig, TestSignalGenerator, TestSignalKind,
+    TruePeakDetector4x,
 };
 
 fn flat_profile() -> UzjamProfile {
@@ -509,4 +510,61 @@ fn verifies_extended_10_second_soak_and_dsp_throughput_benchmark() {
     );
     // Even in unoptimized debug builds, must stay well under real-time
     assert!(elapsed_ms < 5_000.0, "DSP soak took {elapsed_ms:.2} ms");
+}
+
+#[test]
+fn verifies_itu_bs1770_4x_true_peak_meter_and_limiter_intersample_ceiling() {
+    let sr = 48_000.0;
+
+    // Generate a 0.0 dBFS sample-peak Fs/4 45-deg sine wave ([+1, +1, -1, -1]) whose
+    // continuous inter-sample true peak is sqrt(2) = +3.0103 dBTP.
+    let frames = 2400;
+    let mut stereo_in = vec![0.0_f32; frames * 2];
+    for n in 0..frames {
+        let phase = (TAU * 0.25 * n as f64) + std::f64::consts::FRAC_PI_4;
+        let sample = (std::f64::consts::SQRT_2 * phase.sin()) as f32;
+        stereo_in[n * 2] = sample;
+        stereo_in[n * 2 + 1] = sample;
+    }
+
+    // 1. Verify RealtimeAnalyzer reports both ~0.0 dBFS sample peak and ~+3.01 dBTP true peak
+    //    Push a short warm-up block first so steady-state Fs/4 is measured without the sample-0 step transient.
+    let analyzer = RealtimeAnalyzer::new(48_000);
+    analyzer.push_interleaved(&stereo_in[..256], 2);
+    analyzer.push_interleaved(&stereo_in[256..], 2);
+    let snap = analyzer.snapshot();
+    assert!(
+        snap.peak_dbfs[0].abs() < 0.05,
+        "expected ~0.0 dBFS sample peak, got {}",
+        snap.peak_dbfs[0]
+    );
+    assert!(
+        (snap.true_peak_dbfs[0] - 3.0103).abs() < 0.03,
+        "expected ~+3.01 dBTP true peak on Fs/4 45-deg wave, got {}",
+        snap.true_peak_dbfs[0]
+    );
+
+    // 2. Verify 5 ms look-ahead limiter with 0.3 dB safety margin holds the reconstructed
+    //    steady-state true peak of the Fs/4 +3.01 dBTP input strictly below -0.25 dBTP (zero inter-sample overshoot).
+    let mut p = flat_profile();
+    p.dsp.headroom_mode = HeadroomMode::Off;
+    p.dsp.safety_margin_db = 0.3;
+    p.dsp.limiter_enabled = true;
+    let mut proc = DspChainProcessor::from_profile(&p, sr).unwrap();
+    let mut stereo_out = stereo_in.clone();
+    proc.process_interleaved_stereo(&mut stereo_out);
+
+    let mut tp_det = TruePeakDetector4x::new();
+    let mut out_tp_lin = 0.0_f64;
+    for (idx, frame) in stereo_out.as_chunks::<2>().0.iter().skip(480).enumerate() {
+        let v = tp_det.push_sample(f64::from(frame[0]));
+        if idx >= 24 {
+            out_tp_lin = out_tp_lin.max(v);
+        }
+    }
+    let out_tp_dbtp = 20.0 * out_tp_lin.max(1e-9).log10();
+    assert!(
+        out_tp_dbtp <= -0.25,
+        "limiter failed to contain Fs/4 inter-sample true peak: measured {out_tp_dbtp:.3} dBTP (ceiling -0.30 dBTP)"
+    );
 }

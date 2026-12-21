@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   Activity,
   Bookmark,
@@ -18,16 +18,37 @@ import {
 import { UzjamProvider, useUzjam } from "./state/useUzjamStore";
 import type { NavSection } from "./types/uzjam";
 import { DashboardView } from "./views/DashboardView";
-import { DevicesRoutingView } from "./views/DevicesRoutingView";
-import { DspRackView } from "./views/DspRackView";
-import { EdgeSettingsView } from "./views/EdgeSettingsView";
-import { EqualizerView } from "./views/EqualizerView";
-import { FirstRunWizard } from "./views/FirstRunWizard";
-import { HeadphonesView } from "./views/HeadphonesView";
-import { LocalLibraryView } from "./views/LocalLibraryView";
-import { MixerView } from "./views/MixerView";
-import { PresetsView } from "./views/PresetsView";
-import { VisualizersView } from "./views/VisualizersView";
+
+const DevicesRoutingView = lazy(() =>
+  import("./views/DevicesRoutingView").then((m) => ({ default: m.DevicesRoutingView })),
+);
+const DspRackView = lazy(() =>
+  import("./views/DspRackView").then((m) => ({ default: m.DspRackView })),
+);
+const EdgeSettingsView = lazy(() =>
+  import("./views/EdgeSettingsView").then((m) => ({ default: m.EdgeSettingsView })),
+);
+const EqualizerView = lazy(() =>
+  import("./views/EqualizerView").then((m) => ({ default: m.EqualizerView })),
+);
+const FirstRunWizard = lazy(() =>
+  import("./views/FirstRunWizard").then((m) => ({ default: m.FirstRunWizard })),
+);
+const HeadphonesView = lazy(() =>
+  import("./views/HeadphonesView").then((m) => ({ default: m.HeadphonesView })),
+);
+const LocalLibraryView = lazy(() =>
+  import("./views/LocalLibraryView").then((m) => ({ default: m.LocalLibraryView })),
+);
+const MixerView = lazy(() =>
+  import("./views/MixerView").then((m) => ({ default: m.MixerView })),
+);
+const PresetsView = lazy(() =>
+  import("./views/PresetsView").then((m) => ({ default: m.PresetsView })),
+);
+const VisualizersView = lazy(() =>
+  import("./views/VisualizersView").then((m) => ({ default: m.VisualizersView })),
+);
 
 const NAV_ITEMS: { id: NavSection; label: string; key: string; icon: React.ReactNode; group: string }[] = [
   { id: "dashboard", label: "Dashboard", key: "1", icon: <LayoutGrid size={15} />, group: "Studio" },
@@ -207,16 +228,24 @@ const WorkstationShell: React.FC = () => {
 
       {/* Main Content Workspace */}
       <main className="uz-main">
-        {nav === "dashboard" && <DashboardView />}
-        {nav === "equalizer" && <EqualizerView />}
-        {nav === "dsp-rack" && <DspRackView />}
-        {nav === "visualizers" && <VisualizersView />}
-        {nav === "library" && <LocalLibraryView />}
-        {nav === "headphones" && <HeadphonesView />}
-        {nav === "devices" && <DevicesRoutingView />}
-        {nav === "mixer" && <MixerView />}
-        {nav === "presets" && <PresetsView />}
-        {nav === "settings" && <EdgeSettingsView onOpenWizard={() => setWizardOpen(true)} />}
+        <Suspense
+          fallback={
+            <div className="uz-panel" style={{ padding: 20, color: "var(--text-secondary)" }}>
+              Loading studio module...
+            </div>
+          }
+        >
+          {nav === "dashboard" && <DashboardView />}
+          {nav === "equalizer" && <EqualizerView />}
+          {nav === "dsp-rack" && <DspRackView />}
+          {nav === "visualizers" && <VisualizersView />}
+          {nav === "library" && <LocalLibraryView />}
+          {nav === "headphones" && <HeadphonesView />}
+          {nav === "devices" && <DevicesRoutingView />}
+          {nav === "mixer" && <MixerView />}
+          {nav === "presets" && <PresetsView />}
+          {nav === "settings" && <EdgeSettingsView onOpenWizard={() => setWizardOpen(true)} />}
+        </Suspense>
       </main>
 
       {/* Bottom Live Telemetry Status Bar */}
@@ -275,7 +304,11 @@ const WorkstationShell: React.FC = () => {
         </div>
       )}
 
-      {wizardOpen && <FirstRunWizard onClose={() => setWizardOpen(false)} />}
+      {wizardOpen && (
+        <Suspense fallback={null}>
+          <FirstRunWizard onClose={() => setWizardOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

@@ -1827,4 +1827,31 @@ mod tests {
         // The streaming FIR retains future frames for its 32-frame look-ahead.
         assert_eq!(converted.len(), 412 * 2);
     }
+
+    #[test]
+    fn live_wasapi_hardware_enumeration_and_loopback_lifecycle() {
+        let backend = WasapiBackend::new();
+        let outputs = backend.output_devices().unwrap_or_default();
+        let sources = backend.audio_sources().unwrap_or_default();
+        println!(
+            "LIVE WASAPI PROBE: {} output(s), {} source(s)",
+            outputs.len(),
+            sources.len()
+        );
+        for d in &outputs {
+            println!(
+                "  OUT: {} | transport={:?} | default={} | rates={:?} | ch={}",
+                d.name, d.transport, d.is_default, d.supported_sample_rates, d.max_channels
+            );
+        }
+        if let Some(default_out) = outputs.iter().find(|d| d.is_default).or(outputs.first()) {
+            assert!(!default_out.id.is_empty());
+            assert!(!default_out.supported_sample_rates.is_empty());
+            let mut monitor = crate::WasapiLoopbackMonitor::start(Some(default_out.id.clone()));
+            std::thread::sleep(Duration::from_millis(120));
+            let snap = monitor.snapshot();
+            assert!(snap.sample_rate_hz >= 8_000);
+            monitor.stop();
+        }
+    }
 }

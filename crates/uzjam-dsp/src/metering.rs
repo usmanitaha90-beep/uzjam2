@@ -9,6 +9,7 @@
 //! Real-time audio threads call `push_interleaved()` with zero heap allocations and zero locks.
 //! UI / telemetry threads call `snapshot()` outside the audio thread.
 
+use crate::true_peak::{evaluate_window_true_peak, TRUE_PEAK_TAPS_PER_PHASE};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -17,6 +18,10 @@ pub const ANALYZER_FFT_SIZE: usize = 4096;
 pub const ANALYZER_SPECTRUM_BINS: usize = 128;
 pub const ANALYZER_WAVEFORM_FRAMES: usize = 256;
 
+fn default_true_peak() -> [f32; 2] {
+    [-120.0; 2]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualizerSnapshot {
@@ -24,6 +29,9 @@ pub struct VisualizerSnapshot {
     pub sample_rate_hz: u32,
     /// Instantaneous digital sample peak in dBFS [L, R].
     pub peak_dbfs: [f32; 2],
+    /// 4x oversampled 48-tap FIR true peak in dBTP [L, R] (ITU-R BS.1770-4 Annex 2 architecture).
+    #[serde(default = "default_true_peak")]
+    pub true_peak_dbfs: [f32; 2],
     /// Short-window RMS in dBFS [L, R].
     pub rms_dbfs: [f32; 2],
     /// IEC 300 ms integrated VU level in dB relative to 0 VU (-18 dBFS). Range ~[-40, +6].
@@ -53,6 +61,7 @@ impl Default for VisualizerSnapshot {
             available: false,
             sample_rate_hz: 48_000,
             peak_dbfs: [-120.0; 2],
+            true_peak_dbfs: [-120.0; 2],
             rms_dbfs: [-120.0; 2],
             vu_db: [-40.0; 2],
             lufs_momentary: -70.0,
@@ -74,6 +83,8 @@ pub struct RealtimeAnalyzer {
     sequence: AtomicU64,
     sample_rate_hz: AtomicU32,
     peak_dbfs: [AtomicU32; 2],
+    true_peak_dbfs: [AtomicU32; 2],
+    tp_history: [[AtomicU32; TRUE_PEAK_TAPS_PER_PHASE]; 2],
     rms_dbfs: [AtomicU32; 2],
     /// Smoothed VU linear amplitude (300 ms leaky integrator updated on audio thread).
     vu_env: [AtomicU32; 2],
@@ -103,6 +114,10 @@ impl RealtimeAnalyzer {
             sequence: AtomicU64::new(0),
             sample_rate_hz: AtomicU32::new(sample_rate_hz.max(8_000)),
             peak_dbfs: std::array::from_fn(|_| AtomicU32::new((-120.0_f32).to_bits())),
+            true_peak_dbfs: std::array::from_fn(|_| AtomicU32::new((-120.0_f32).to_bits())),
+            tp_history: std::array::from_fn(|_| {
+                std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits()))
+            }),
             rms_dbfs: std::array::from_fn(|_| AtomicU32::new((-120.0_f32).to_bits())),
             vu_env: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
             lufs_blocks: std::array::from_fn(|_| AtomicU32::new(0.0_f32.to_bits())),
@@ -130,6 +145,10 @@ impl RealtimeAnalyzer {
         }
         for i in 0..2 {
             self.peak_dbfs[i].store((-120.0_f32).to_bits(), Ordering::Relaxed);
+            self.true_peak_dbfs[i].store((-120.0_f32).to_bits(), Ordering::Relaxed);
+            for h in &self.tp_history[i] {
+                h.store(0.0_f32.to_bits(), Ordering::Relaxed);
+            }
             self.rms_dbfs[i].store((-120.0_f32).to_bits(), Ordering::Relaxed);
             self.vu_env[i].store(0.0_f32.to_bits(), Ordering::Relaxed);
             for s in &self.kw_state[i] {
@@ -170,6 +189,19 @@ impl RealtimeAnalyzer {
 
         let mut sums = [0.0_f64; 2];
         let mut peaks = [0.0_f64; 2];
+        let mut true_peaks = [0.0_f64; 2];
+        let mut tp_hist = [
+            std::array::from_fn::<f64, TRUE_PEAK_TAPS_PER_PHASE, _>(|k| {
+                f64::from(f32::from_bits(
+                    self.tp_history[0][k].load(Ordering::Relaxed),
+                ))
+            }),
+            std::array::from_fn::<f64, TRUE_PEAK_TAPS_PER_PHASE, _>(|k| {
+                f64::from(f32::from_bits(
+                    self.tp_history[1][k].load(Ordering::Relaxed),
+                ))
+            }),
+        ];
         let mut vu = [
             f64::from(f32::from_bits(self.vu_env[0].load(Ordering::Relaxed))),
             f64::from(f32::from_bits(self.vu_env[1].load(Ordering::Relaxed))),
@@ -215,6 +247,9 @@ impl RealtimeAnalyzer {
                 let s = f64::from(sample);
                 sums[ch] += s * s;
                 peaks[ch] = peaks[ch].max(s.abs());
+                tp_hist[ch].rotate_left(1);
+                tp_hist[ch][TRUE_PEAK_TAPS_PER_PHASE - 1] = s;
+                true_peaks[ch] = true_peaks[ch].max(evaluate_window_true_peak(&tp_hist[ch]));
                 // True RMS-rectified VU ballistics
                 vu[ch] = vu_coeff * vu[ch] + (1.0 - vu_coeff) * (s * s);
                 self.samples[ch][seq as usize % ANALYZER_FFT_SIZE]
@@ -263,6 +298,13 @@ impl RealtimeAnalyzer {
                 Ordering::Relaxed,
             );
             self.peak_dbfs[ch].store(linear_to_db(peaks[ch]).to_bits(), Ordering::Relaxed);
+            self.true_peak_dbfs[ch].store(
+                linear_to_db(true_peaks[ch].max(peaks[ch])).to_bits(),
+                Ordering::Relaxed,
+            );
+            for (k, &val) in tp_hist[ch].iter().enumerate() {
+                self.tp_history[ch][k].store((val as f32).to_bits(), Ordering::Relaxed);
+            }
             self.vu_env[ch].store((vu[ch] as f32).to_bits(), Ordering::Relaxed);
             for (k, &val) in kw[ch].iter().enumerate() {
                 self.kw_state[ch][k].store(val.to_bits(), Ordering::Relaxed);
@@ -444,6 +486,9 @@ impl RealtimeAnalyzer {
             sample_rate_hz: sr,
             peak_dbfs: std::array::from_fn(|i| {
                 f32::from_bits(self.peak_dbfs[i].load(Ordering::Relaxed))
+            }),
+            true_peak_dbfs: std::array::from_fn(|i| {
+                f32::from_bits(self.true_peak_dbfs[i].load(Ordering::Relaxed))
             }),
             rms_dbfs: std::array::from_fn(|i| {
                 f32::from_bits(self.rms_dbfs[i].load(Ordering::Relaxed))

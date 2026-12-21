@@ -1085,6 +1085,21 @@ async fn db_save_preferences(preferences: Value, state: State<'_, AppState>) -> 
 
 // ---------- Corsair XENEON EDGE Companion Multi-Window Commands ----------
 
+fn is_xeneon_edge_dimensions(width: u32, height: u32, scale_factor: f64) -> bool {
+    let physical_match = (width == 2560 && height == 720) || (width == 720 && height == 2560);
+    if physical_match {
+        return true;
+    }
+    if scale_factor.is_finite() && scale_factor > 0.25 {
+        let logical_w = (f64::from(width) / scale_factor).round() as u32;
+        let logical_h = (f64::from(height) / scale_factor).round() as u32;
+        if (logical_w == 2560 && logical_h == 720) || (logical_w == 720 && logical_h == 2560) {
+            return true;
+        }
+    }
+    false
+}
+
 fn collect_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
     let primary_pos = app.primary_monitor().ok().flatten().map(|m| *m.position());
     let monitors = app.available_monitors().unwrap_or_default();
@@ -1094,8 +1109,9 @@ fn collect_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
         .map(|(index, m)| {
             let pos = m.position();
             let size = m.size();
+            let scale = m.scale_factor();
             let is_primary = primary_pos.map_or(index == 0, |p| p.x == pos.x && p.y == pos.y);
-            let is_xeneon_edge = size.width == 2560 && size.height == 720;
+            let is_xeneon_edge = is_xeneon_edge_dimensions(size.width, size.height, scale);
             MonitorInfo {
                 index,
                 name: m
@@ -1106,12 +1122,24 @@ fn collect_monitors(app: &AppHandle) -> Vec<MonitorInfo> {
                 y: pos.y,
                 width: size.width,
                 height: size.height,
-                scale_factor: m.scale_factor(),
+                scale_factor: scale,
                 is_primary,
                 is_xeneon_edge,
             }
         })
         .collect()
+}
+
+fn apply_exact_physical_bounds(win: &tauri::WebviewWindow, x: i32, y: i32, w: u32, h: u32) {
+    // Moving across mixed-DPI Windows monitors triggers WM_DPICHANGED right after set_position.
+    // Re-applying position and size ensures exact physical pixel geometry on target displays
+    // such as a 100%-scaled 2560x720 XENEON EDGE attached alongside a 125%-scaled primary display.
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.set_size(PhysicalSize::new(w, h));
+    let _ = win.show();
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.set_size(PhysicalSize::new(w, h));
+    let _ = win.set_focus();
 }
 
 #[tauri::command]
@@ -1162,10 +1190,7 @@ fn open_edge_window(
     if let Some(existing) = app.get_webview_window("edge") {
         let _ = existing.set_decorations(!request.borderless);
         let _ = existing.set_always_on_top(request.always_on_top);
-        let _ = existing.set_position(PhysicalPosition::new(x, y));
-        let _ = existing.set_size(PhysicalSize::new(w, h));
-        let _ = existing.show();
-        let _ = existing.set_focus();
+        apply_exact_physical_bounds(&existing, x, y, w, h);
     } else {
         let builder = WebviewWindowBuilder::new(
             &app,
@@ -1182,10 +1207,7 @@ fn open_edge_window(
         let win = builder
             .build()
             .map_err(|e| format!("Could not create XENEON EDGE companion window: {e}"))?;
-        let _ = win.set_position(PhysicalPosition::new(x, y));
-        let _ = win.set_size(PhysicalSize::new(w, h));
-        let _ = win.show();
-        let _ = win.set_focus();
+        apply_exact_physical_bounds(&win, x, y, w, h);
     }
 
     Ok(EdgeWindowStatus {
@@ -1427,4 +1449,19 @@ pub fn run() {
             app_handle.state::<AppState>().stop_audio();
         }
     });
+}
+
+#[cfg(test)]
+mod xeneon_edge_tests {
+    use super::is_xeneon_edge_dimensions;
+
+    #[test]
+    fn detects_xeneon_edge_across_orientation_and_dpi_scaling() {
+        assert!(is_xeneon_edge_dimensions(2560, 720, 1.0));
+        assert!(is_xeneon_edge_dimensions(720, 2560, 1.0));
+        assert!(is_xeneon_edge_dimensions(3200, 900, 1.25));
+        assert!(!is_xeneon_edge_dimensions(4096, 1152, 1.25));
+        assert!(!is_xeneon_edge_dimensions(5120, 1440, 1.0));
+        assert!(!is_xeneon_edge_dimensions(1920, 1080, 1.0));
+    }
 }

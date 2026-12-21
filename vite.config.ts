@@ -52,6 +52,23 @@ export default defineConfig({
     target: "es2022",
     rollupOptions: {
       input: path.resolve(__dirname, "apps/studio/index.html"),
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules/lucide-react")) {
+            return "vendor-icons";
+          }
+          if (id.includes("node_modules/music-metadata") || id.includes("node_modules/strtok3") || id.includes("node_modules/file-type")) {
+            return "vendor-metadata";
+          }
+          if (id.includes("packages/uzjam-engine-client") || id.includes("packages/uzjam-contract")) {
+            return "uzjam-engine";
+          }
+          return undefined;
+        },
+      },
     },
   },
 });

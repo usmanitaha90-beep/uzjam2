@@ -1,4 +1,3 @@
-import { parseBlob } from "music-metadata";
 import {
   effectiveFilterFrequencyHz,
   expandGraphicEqFilters,
@@ -479,6 +478,7 @@ export class BrowserAudioHost {
       let artworkDataUrl: string | null = null;
 
       try {
+        const { parseBlob } = await import("music-metadata");
         const meta = await parseBlob(file, { duration: true, skipCovers: false });
         if (meta.common.title?.trim()) title = meta.common.title.trim();
         if (meta.common.artist?.trim()) artist = meta.common.artist.trim();
@@ -521,11 +521,15 @@ export class BrowserAudioHost {
     if (this.state.currentTrackId === trackId) {
       this.stopFilePlayback();
     }
+    this.state.lastError = null;
+    this.emit();
   }
 
   clearAllFiles(): void {
     this.stopFilePlayback();
     this.fileMap.clear();
+    this.state.lastError = null;
+    this.emit();
   }
 
   async playTrack(track: LocalLibraryTrack): Promise<void> {

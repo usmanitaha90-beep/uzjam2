@@ -197,6 +197,7 @@ export interface VisualizerSnapshot {
   available: boolean;
   sampleRateHz: number;
   peakDbfs: [number, number];
+  truePeakDbfs?: [number, number];
   rmsDbfs: [number, number];
   vuDb: [number, number];
   lufsMomentary: number;
