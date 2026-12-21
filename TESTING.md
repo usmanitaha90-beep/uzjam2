@@ -1,8 +1,8 @@
 # UZjam 2.0 Testing & Verification Record
 
-Recorded **19 December 2026** against branch `uzjam-2.0`, commit **`f573c258e8fb73e7ec56ea2186a099778a389ba1`** (`f573c25`).
+Recorded **21 December 2026** against branch `uzjam-2.0`, commit **`b4d4e2baf12870bd25f43e05f099f2d7f3e3ebd7`** (`b4d4e2b`).
 
-## 1. Automated Verification Results (All Executed & Passing)
+## 1. Automated Verification Results (All Executed & Passing — 146/146)
 
 | Command | Scope | Outcome |
 | --- | --- | --- |
@@ -16,41 +16,46 @@ Recorded **19 December 2026** against branch `uzjam-2.0`, commit **`f573c258e8fb
 | `npm run validate:schema` | Draft 2020-12 JSON Schema validation | **PASS** |
 | `cargo fmt --all -- --check` | Workspace Rust formatting | **PASS** |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Strict Rust 1.98 lints across all crates & tests | **PASS** (0 warnings) |
-| `cargo test --workspace --all-targets` | `uzjam-apo-ffi` (8), `uzjam-audio` (15), `uzjam-core` (4), `uzjam-desktop` (9), `uzjam-dsp` (25), `verification_suite` (6) | **PASS** (67/67) |
-| `cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture` | Full 2.0 s sweep (96k frames @ -3 dBFS), 4-stage `StereoTest` (192k frames), Smooth PCM parity (< 0.15 dB), 44.1/96 kHz edge headroom, 10 s full-chain soak | **PASS** (6/6 in 0.20 s) |
+| `cargo test --workspace --all-targets` | `uzjam-apo-ffi` (8), `uzjam-audio` (16 incl. live Windows WASAPI probe), `uzjam-core` (4), `uzjam-desktop` (10 incl. XENEON EDGE DPI tests), `uzjam-dsp` (27 incl. ITU-R BS.1770-4 4× 48-tap FIR true-peak tests), `verification_suite` (7) | **PASS** (72/72) |
+| `cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture` | Full 2.0 s sweep (96k frames @ -3 dBFS), 4-stage `StereoTest` (192k frames), Smooth PCM parity (< 0.15 dB), 44.1/96 kHz edge headroom, ITU-R BS.1770-4 Fs/4 (+3.01 dBTP) meter & limiter ceiling check, 10 s full-chain soak | **PASS** (7/7 in 0.24 s) |
 | `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-apo.ps1` | C++ `uzjam_endpoint_apo.dll` + `apo_smoke.exe` COM, format, latency & DSP smoke test | **PASS** |
-| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall` | Full validation + Windows 2.0.0 release executable, NSIS installer, extension ZIP, APO staging & SHA-256 checksums | **PASS** (2m 28s) |
+| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall` | Full validation + code-split Studio bundle + Windows 2.0.0 release executable, NSIS installer, extension ZIP, APO staging & SHA-256 checksums | **PASS** (1m 39s) |
 
-## 2. Measured Performance Benchmarks (`f573c25`, Windows 11 x64, 16 logical cores)
+## 2. Measured Performance & Bundle Benchmarks (`b4d4e2b`, Windows 11 x64, 16 logical cores)
 
-- **10-Second Full-Chain Rust DSP Soak (Release Mode):**
-  - Stimulus: 480,000 stereo frames @ 48 kHz (`256`-frame blocks) through **20 Parametric EQ + 10 Graphic EQ + Bass Enhancer + BS2B Crossfeed + Stereo Width + Soft-Knee Compressor + 5 ms 4× Look-Ahead Limiter**.
-  - Measured execution time: **`63.74 ms` (`0.64%` of 1 CPU core)**.
+- **10-Second Full-Chain Rust DSP Soak (Release Mode, with 4× 48-Tap FIR True-Peak Limiter):**
+  - Stimulus: 480,000 stereo frames @ 48 kHz (`256`-frame blocks) through **20 Parametric EQ + 10 Graphic EQ + Bass Enhancer + BS2B Crossfeed + Stereo Width + Soft-Knee Compressor + 5 ms 4× 48-Tap FIR True-Peak Look-Ahead Limiter**.
+  - Measured execution time: **`71.44 ms` (`0.71%` of 1 CPU core)**.
 - **Compiled Release Desktop Binary Idle Footprint (`uzjam.exe --minimized`):**
   - Measured 5-second idle CPU: **`0.23%`** (target `< 2%`).
   - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**).
-  - WebView2 child Working Set: **`118.79 MB`**.
-  - Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
+  - WebView2 child Working Set: **`118.79 MB`**; Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
+- **Studio Web Production Bundle (Vite Route-Level Code Splitting):**
+  - Entry JS `dist/assets/index-*.js`: **`108.14 kB`** (**`34.88 kB gzip`**) — zero chunk-size warnings; `music-metadata` (`293.89 kB`) loads lazily only when local audio files are imported.
+- **Live Windows WASAPI Hardware Probe (`uzjam-audio::windows::tests::live_wasapi_hardware_enumeration_and_loopback_lifecycle`):**
+  - Enumerated 5 active physical outputs (`Speakers (Razer Nommo V2 Pro)` default 48 kHz stereo, `2 - R45w-30`, `3 - Odyssey G91F`, `Headphones (2- Razer Seiren V3 Chroma)`, `Speakers (Realtek(R) Audio)`) and 8 sources; attached `WasapiLoopbackMonitor` live, verified 48 kHz snapshot, and shut down cleanly.
+  - Confirmed physical Corsair XENEON EDGE display present on `\\.\DISPLAY6` (`2560 × 720`, mixed-DPI desktop alongside `\\.\DISPLAY1` at `4096 × 1152`).
 
 ## 3. Live Browser Studio Interactive QA Results (`http://localhost:5173/`)
 
-Verified via live browser session (zero console errors):
-1. **Fresh Session & Light Mode:** `document.documentElement.dataset.theme === "light-studio"`, `"BROWSER WEB AUDIO"` topbar badge, disabled `"XENEON EDGE"` button, crisp contrast across Dashboard cards and meters.
-2. **EQ Studio Basic Mode:** All 6 Basic tone controls (`SUB-BASS`, `PUNCH`, `WARMTH`, `VOCAL FOCUS`, `TREBLE ENERGY`, `AIR`), integrated Profile Dock, `"Underlying Advanced tuning active"` banner on `Deep Bass`, `Save As` → `Cancel` creates zero presets (Audit #26), all 4 clipping policies (`Auto`, `Smooth`, `Curve`, `Allow clipping`) + Allow-clipping disclaimer clearing limiter + re-enabling limiter transitioning policy cleanly to `Curve`, and `10-Band Faders` ↔ `Live Curve Graph` switch.
-3. **EQ Studio Advanced Mode:** Explicit `10-Band`, `15-Band`, `30-Band` layouts (no 20-band template), `15-Band` destructive conversion modal + `Restore Previous Tuning`, unclamped numeric entry (`+26 dB`) immediately updating headroom (`−5.58 dB` → `−29.85 dB`), and direct `Manual Headroom (dB)` entry in Advanced mode.
-4. **Local Library, Devices & Routing, DSP Rack & Visualizers:** Zero fictional demo tracks; 5-route Capability Matrix rendered; Windows-only buttons cleanly disabled; Browser Test Signal Generator transitions `GENERATING` + `METER: BROWSER-AUDIO (48.0 kHz)` and clears back to `IDLE` on Stop; per-module `NOT APPLIED ON BROWSER WEB AUDIO` warnings in DSP Rack; `VU Meter` / `Spectrum` quick switch functional.
-5. **Theme Persistence:** Switching to `Reference Studio` persisted `data-theme="reference-studio"` across full page reload.
-*(Two polish items discovered during live QA — suppressing the Windows-only First Run Wizard on fresh browser loads and letting `RotaryKnob` display exact unclamped values above `±24 dB` — were fixed and committed in `f573c25`.)*
+Verified across two live interactive browser sessions with zero uncaught console or page errors:
+1. **Fresh Session & Light Mode:** `document.documentElement.dataset.theme === "light-studio"`, `"BROWSER WEB AUDIO"` badge, disabled `"XENEON EDGE"` button, crisp contrast; theme choice persists across reload.
+2. **EQ Studio Basic & Advanced Modes:** All 6 Basic tone controls (`Sub-bass`, `Punch`, `Warmth`, `Vocal focus`, `Treble energy`, `Air`), integrated Profile Dock, `"Underlying Advanced tuning active"` banner on `Deep Bass`, `Save As` → `Cancel` creates zero presets (Audit #26), all 4 clipping policies (`Auto`, `Smooth`, `Curve`, `Allow clipping`) with Allow-clipping disclaimer & limiter sync, explicit `10-Band` / `15-Band` / `30-Band` layouts + destructive conversion dialog + `Restore Previous Tuning`, unclamped numeric entry (`+26 dB`), and direct `Manual Headroom (dB)` entry in Advanced mode.
+3. **Real Local Media, Limiter, Reconnect & Corrupt File QA (Audit #2, #6, #20, #25, #30, #31):**
+   - Imported real tagged 6 s 48 kHz stereo WAV (`uzjam-test-track.wav`): lazy `music-metadata` parsed `"Uzjam Reference Sweep"`, `"UZjam Studio QA"`, `"Verification Suite"`, `"0:06"`.
+   - Playback activated `"5 ms LIMITER ACTIVE"` (`48.0 kHz`), live `"BROWSER-AUDIO"` status, and distinct Visualizers readings (`IN PEAK (PRE-EQ): -7.1 dBFS` vs `OUT PEAK: L -37.2 / R -37.1 dBFS`, `VU: -22.2 VU`, `LUFS: -40.8`), returning cleanly to `METER: IDLE` on Stop.
+   - Reloading preserved the track as `"NEEDS RECONNECT"`; re-selecting `uzjam-test-track.wav` reconnected without duplicating (`Your Local Tracks (1)`).
+   - Playing intentionally malformed `uzjam-corrupt.mp3` displayed `'Audio format in "uzjam-corrupt.mp3" is unsupported or corrupt.'` cleanly without crashing; clearing the library returned cleanly to `Your Local Tracks (0)` and revoked object URLs.
+4. **Devices & Routing, DSP Rack & Visualizers:** 5-route Capability Matrix rendered, Windows-only buttons disabled in browser, Browser Test Signal Generator functional, per-module `NOT APPLIED ON BROWSER WEB AUDIO` warnings in DSP Rack, and `VU Meter` / `Spectrum` quick switch verified.
 
-## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261219-071123/`)
+## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261221-041213/`)
 
-Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`):
-- `UZjam_2.0.0_x64-setup.exe` (`3.42 MiB`) — SHA-256: `8b7f9e38999c775410f5169c5dfa4c8ebcd2ddb61e01e996ae87688a494675aa`
-- `uzjam.exe` (`14.35 MB`) — SHA-256: `14d177a89aaedf2e6914c2d05c39de3d5faefe8836ee22e9866772ff5763c985`
+Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from commit `b4d4e2b`):
+- `UZjam_2.0.0_x64-setup.exe` (`3.43 MiB`) — SHA-256: `1fc4f8ad32db348f3972b043b3b8f833eb1cc4185a4cb4303a9f3dc45cf9f37e`
+- `uzjam.exe` (`14.36 MB`) — SHA-256: `e316d7672b34e6f61e43c4628a2e6cca49840d66fa1d0af642ea68b32412b410`
 - `uzjam-tab-audio-extension.zip` (`11.7 KB`) — SHA-256: `3efb39daa349375883a17d43b1f7da18965fe2ddf4973d570ada3828cda6b773`
 
-## 5. Remaining Manual, Hardware & External Validation Gaps
+## 5. Remaining Manual Hardware & External Validation Gaps
 
-1. **Physical Hardware Listening & Soak:** Audible listening checks on external USB DAC (Topping DX5 II), WASAPI capture/output unplug recovery, prolonged clock-drift soak, and physical touch verification on Corsair XENEON EDGE (`2560 × 720`).
-2. **Manual Browser Media & Chrome Extension Tests:** Importing tagged FLAC/MP3/WAV and corrupt audio files via OS file picker, live Chrome `Load unpacked` extension tab capture, and optional user-authorized Equalizer APO listening test.
-3. **External Release Gates (`docs/RELEASE_GATES.md`):** Authenticode signing, Microsoft-signed/device-associated APO driver package, Chrome Web Store publication, ITU-R BS.1770 / EBU R128 true-peak conformance measurement, and non-Windows native adapters.
+1. **Physical Listening & Interactive Hardware Checks:** Audible listening & hot-unplug soak test on **Topping DX5 II** USB DAC (not currently plugged in), interactive touch test on connected **Corsair XENEON EDGE** (`\\.\DISPLAY6`, `2560 × 720`), live Chrome `Load unpacked` extension tab capture, and optional user-authorized Equalizer APO listening test.
+2. **External Release Gates (`docs/RELEASE_GATES.md`):** Authenticode signing, Microsoft-signed/device-associated APO driver package, Chrome Web Store publication, third-party ITU-R BS.1770 / EBU R128 broadcast certification (if claimed beyond automated test vectors), non-Windows native adapters, and owner approval before updating `main` / public site.
