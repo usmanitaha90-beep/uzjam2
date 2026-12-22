@@ -50,6 +50,9 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     target: "es2022",
+    modulePreload: {
+      polyfill: false,
+    },
     rollupOptions: {
       input: path.resolve(__dirname, "apps/studio/index.html"),
       output: {
@@ -59,9 +62,6 @@ export default defineConfig({
           }
           if (id.includes("node_modules/lucide-react")) {
             return "vendor-icons";
-          }
-          if (id.includes("node_modules/music-metadata") || id.includes("node_modules/strtok3") || id.includes("node_modules/file-type")) {
-            return "vendor-metadata";
           }
           if (id.includes("packages/uzjam-engine-client") || id.includes("packages/uzjam-contract")) {
             return "uzjam-engine";
