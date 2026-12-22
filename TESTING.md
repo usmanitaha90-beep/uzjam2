@@ -1,6 +1,6 @@
 # UZjam 2.0 Testing & Verification Record
 
-Recorded **21 December 2026** against branch `uzjam-2.0`, commit **`b4d4e2baf12870bd25f43e05f099f2d7f3e3ebd7`** (`b4d4e2b`).
+Recorded **22 December 2026** against branch `uzjam-2.0`, commit **`ec19623`** (rebuilt after removing `React.lazy` tab chunks that hung Tauri WebView2 on tab switches and adding `StudioErrorBoundary`).
 
 ## 1. Automated Verification Results (All Executed & Passing — 146/146)
 
@@ -30,8 +30,8 @@ Recorded **21 December 2026** against branch `uzjam-2.0`, commit **`b4d4e2baf128
   - Measured 5-second idle CPU: **`0.23%`** (target `< 2%`).
   - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**).
   - WebView2 child Working Set: **`118.79 MB`**; Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
-- **Studio Web Production Bundle (Vite Route-Level Code Splitting):**
-  - Entry JS `dist/assets/index-*.js`: **`108.14 kB`** (**`34.88 kB gzip`**) — zero chunk-size warnings; `music-metadata` (`293.89 kB`) loads lazily only when local audio files are imported.
+- **Studio Web Production Bundle (Clean Non-Circular Vendor Split):**
+  - Entry JS `dist/assets/index-*.js`: **`269.25 kB`** (**`75.20 kB gzip`**) containing all 10 views + EDGE companion directly with zero `React.lazy` tab delays and zero chunk-size warnings; `music-metadata` (`core-*.js`, `137.00 kB`) loads lazily only when local audio files are imported.
 - **Live Windows WASAPI Hardware Probe (`uzjam-audio::windows::tests::live_wasapi_hardware_enumeration_and_loopback_lifecycle`):**
   - Enumerated 5 active physical outputs (`Speakers (Razer Nommo V2 Pro)` default 48 kHz stereo, `2 - R45w-30`, `3 - Odyssey G91F`, `Headphones (2- Razer Seiren V3 Chroma)`, `Speakers (Realtek(R) Audio)`) and 8 sources; attached `WasapiLoopbackMonitor` live, verified 48 kHz snapshot, and shut down cleanly.
   - Confirmed physical Corsair XENEON EDGE display present on `\\.\DISPLAY6` (`2560 × 720`, mixed-DPI desktop alongside `\\.\DISPLAY1` at `4096 × 1152`).
@@ -48,11 +48,11 @@ Verified across two live interactive browser sessions with zero uncaught console
    - Playing intentionally malformed `uzjam-corrupt.mp3` displayed `'Audio format in "uzjam-corrupt.mp3" is unsupported or corrupt.'` cleanly without crashing; clearing the library returned cleanly to `Your Local Tracks (0)` and revoked object URLs.
 4. **Devices & Routing, DSP Rack & Visualizers:** 5-route Capability Matrix rendered, Windows-only buttons disabled in browser, Browser Test Signal Generator functional, per-module `NOT APPLIED ON BROWSER WEB AUDIO` warnings in DSP Rack, and `VU Meter` / `Spectrum` quick switch verified.
 
-## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261221-041213/`)
+## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261222-021614/`)
 
-Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from commit `b4d4e2b`):
-- `UZjam_2.0.0_x64-setup.exe` (`3.43 MiB`) — SHA-256: `1fc4f8ad32db348f3972b043b3b8f833eb1cc4185a4cb4303a9f3dc45cf9f37e`
-- `uzjam.exe` (`14.36 MB`) — SHA-256: `e316d7672b34e6f61e43c4628a2e6cca49840d66fa1d0af642ea68b32412b410`
+Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from commit `ec19623`):
+- `UZjam_2.0.0_x64-setup.exe` (`3.43 MiB`) — SHA-256: `16bbe3c02a8469f527ea01bf5e7b445dcd1f52d2c751c52f7231c108f401852b`
+- `uzjam.exe` (`14.36 MB`) — SHA-256: `673fc6a88adc76c765a0aa8372acdfb5235f6cbec7f120df5085635094280c6d`
 - `uzjam-tab-audio-extension.zip` (`11.7 KB`) — SHA-256: `3efb39daa349375883a17d43b1f7da18965fe2ddf4973d570ada3828cda6b773`
 
 ## 5. Remaining Manual Hardware & External Validation Gaps

@@ -61,6 +61,6 @@ Updated **21 December 2026** after completing the **Testing, Hardening & Live Br
 - **Compiled Release Desktop Binary Idle Telemetry (`uzjam.exe --minimized`, Windows 11 x64, 16 logical cores):**
   - Idle CPU (5-second window): **`0.23%`** (target `< 2%`).
   - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**); WebView2 child Working Set: **`118.79 MB`**; Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
-- **Studio Web Code-Split Bundle (`vite build`):**
-  - Entry JS: **`108.14 kB`** (`34.88 kB gzip`), zero Vite chunk warnings; `music-metadata` (`293.89 kB`) lazy-loaded on local file import.
-- **Unsigned Development Candidate Package:** `release/windows-development-20261221-041213/` (clearly marked `releaseClass: development`, `NotSigned`, `apoDevelopmentPackageInstallable: false`) containing `uzjam.exe` (14.36 MB), `UZjam_2.0.0_x64-setup.exe` (3.43 MiB), `uzjam-tab-audio-extension.zip`, `apo-development-package/`, `build-info.json`, and `SHA256SUMS.txt`.
+- **Studio Web Clean Bundle (`vite build`):**
+  - Entry JS: **`269.25 kB`** (`75.20 kB gzip`), all 10 views + EDGE companion statically linked (zero `React.lazy` WebView2 hang risk, zero Vite chunk warnings); `music-metadata` (`137.00 kB`) lazy-loaded on local file import.
+- **Unsigned Development Candidate Package:** `release/windows-development-20261222-021614/` (clearly marked `releaseClass: development`, `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from `ec19623`) containing `uzjam.exe` (14.36 MB), `UZjam_2.0.0_x64-setup.exe` (3.43 MiB), `uzjam-tab-audio-extension.zip`, `apo-development-package/`, `build-info.json`, and `SHA256SUMS.txt`.
