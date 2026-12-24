@@ -21,6 +21,7 @@ import { bridge } from "../api/bridge";
 import { ParametricGraph } from "../components/ParametricGraph";
 import { RotaryKnob } from "../components/RotaryKnob";
 import { StudioFader } from "../components/StudioFader";
+import { VisualizerCanvas } from "../components/VisualizerCanvas";
 import {
   applyClippingPolicy,
   applyLimiterToggle,
@@ -57,31 +58,37 @@ const FILTER_DESCRIPTIONS: Record<FilterKind, string> = {
   allPass: "All Pass — shifts phase around center frequency with flat 0 dB amplitude.",
 };
 
-const POLICY_INFO: Record<ClippingPolicy, { label: string; summary: string }> = {
+const POLICY_INFO: Record<ClippingPolicy, { label: string; short: string; summary: string }> = {
   auto: {
     label: "Auto",
+    short: "Full scan",
     summary:
       "Applies full-bandwidth DC→Nyquist headroom attenuation automatically (Peak + Preamp + Safety Margin) so digital peaks stay below 0 dBFS.",
   },
   smooth: {
     label: "Smooth",
+    short: "Peak scale",
     summary:
       "Peak-smoothing policy: scales down only positive EQ boosts proportionally to fit within your headroom budget while preserving all cuts. Graph and processed audio match identically.",
   },
   curve: {
     label: "Curve",
+    short: "Exact shape",
     summary:
       "Curve-preservation policy: keeps your exact unscaled EQ curve shape and applies your explicit headroom budget rather than scaling individual positive peaks.",
   },
   allowClipping: {
     label: "Allow clipping",
+    short: "Raw / Off",
     summary:
       "Unprotected output: disables automatic headroom attenuation and disables the safety limiter. Digital peaks above 0 dBFS will clip.",
   },
 };
 
 function fmtFreqShort(hz: number): string {
-  return hz >= 1000 ? `${hz >= 10000 ? (hz / 1000).toFixed(0) : Number((hz / 1000).toFixed(1))}k` : `${hz}`;
+  return hz >= 1000
+    ? `${hz >= 10000 ? (hz / 1000).toFixed(0) : Number((hz / 1000).toFixed(1))}k`
+    : `${hz}`;
 }
 
 function downloadText(filename: string, text: string, mime = "application/json") {
@@ -126,8 +133,8 @@ export const EqualizerView: React.FC = () => {
   } = useUzjam();
 
   const [mode, setMode] = useState<"basic" | "advanced">("basic");
-  const [basicView, setBasicView] = useState<"faders" | "curve">("faders");
-  const [advancedView, setAdvancedView] = useState<"both" | "curve" | "faders">("both");
+  const [basicDockTab, setBasicDockTab] = useState<"knobs" | "faders" | "presets">("knobs");
+  const [advDockTab, setAdvDockTab] = useState<"inspector" | "faders" | "bank">("inspector");
   const [selectedFilterId, setSelectedFilterId] = useState<string | null>(
     profile.filters[0]?.id ?? null,
   );
@@ -142,7 +149,7 @@ export const EqualizerView: React.FC = () => {
   const [showIndividual, setShowIndividual] = useState(true);
   const [showPolicyHelp, setShowPolicyHelp] = useState(false);
 
-  // Dialogs (every Cancel / Close uses type="button" — Audit #26)
+  // Dialogs (every Cancel / Close uses type="button" — Audit #26 & #28)
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [saveProfileName, setSaveProfileName] = useState("");
   const [saveCategory, setSaveCategory] = useState("Custom");
@@ -341,7 +348,6 @@ export const EqualizerView: React.FC = () => {
     if (selectedFilterId === id) setSelectedFilterId(null);
   };
 
-  // Profile Dock Actions right inside EQ Studio
   const handleQuickSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = saveProfileName.trim();
@@ -427,256 +433,1023 @@ export const EqualizerView: React.FC = () => {
     profile.dsp.clippingPolicy === "allowClipping" || profile.dsp.headroomMode === "off"
       ? "OFF (ALLOW CLIPPING)"
       : profile.dsp.limiterEnabled
-        ? `ON (−${profile.dsp.safetyMarginDb.toFixed(1)} dBFS)`
+        ? `ON (−${profile.dsp.safetyMarginDb.toFixed(1)} dBTP)`
         : "OFF";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap)" }}>
-      {/* EQ Studio Header Bar & Integrated Profile Dock */}
+      {/* ====================================================================
+          1. SINGLE COMPACT TOP MASTERING COMMAND STRIP (Zero stacked bloat!)
+         ==================================================================== */}
       <div
         className="uz-panel"
         style={{
-          padding: "10px 14px",
-          gap: 10,
+          padding: "8px 12px",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 8,
         }}
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 10,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <Sliders size={16} color="var(--accent-bright)" />
-            <div className="uz-seg" role="tablist" aria-label="Equalizer Mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "basic"}
-                className={mode === "basic" ? "active" : ""}
-                onClick={() => setMode("basic")}
-              >
-                Basic Studio
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "advanced"}
-                className={mode === "advanced" ? "active" : ""}
-                onClick={() => setMode("advanced")}
-              >
-                Advanced ({currentBankLayout}-Band / Parametric)
-              </button>
-            </div>
-            <div className="uz-seg" role="group" aria-label="A/B Comparison">
-              <button
-                type="button"
-                className={abSlot === "A" ? "active" : ""}
-                onClick={() => switchAbSlot("A")}
-              >
-                Slot A
-              </button>
-              <button
-                type="button"
-                className={abSlot === "B" ? "active" : ""}
-                onClick={() => switchAbSlot("B")}
-              >
-                Slot B
-              </button>
-            </div>
-            <button type="button" className="uz-btn sm" onClick={copyAToB} title="Copy Slot A into Slot B">
-              <Copy size={12} /> A→B
-            </button>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: 12,
-                color: "var(--text-secondary)",
-                cursor: "pointer",
-              }}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <Sliders size={15} color="var(--accent)" />
+          <div className="uz-seg" role="tablist" aria-label="Equalizer Mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "basic"}
+              className={mode === "basic" ? "active" : ""}
+              onClick={() => setMode("basic")}
             >
-              <input
-                type="checkbox"
-                checked={levelMatchedCompare}
-                onChange={(e) => setLevelMatchedCompare(e.target.checked)}
-              />
-              Level-Match
-            </label>
+              Basic Studio
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "advanced"}
+              className={mode === "advanced" ? "active" : ""}
+              onClick={() => setMode("advanced")}
+            >
+              Advanced ({currentBankLayout}-Band)
+            </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <select
+            id="studio-profile-select"
+            className="uz-select"
+            aria-label="Active EQ Studio profile"
+            style={{ height: 30, minWidth: 185, maxWidth: 240 }}
+            value={preferences.activePresetId || ""}
+            onChange={(e) => e.target.value && selectPreset(e.target.value)}
+          >
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.category})
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className="uz-btn sm primary"
+            onClick={() => {
+              setSaveProfileName(`${profile.name} Custom`);
+              setSaveDialogOpen(true);
+            }}
+          >
+            <Save size={12} /> Save As
+          </button>
+          <button
+            type="button"
+            className="uz-btn sm"
+            title="Duplicate active profile"
+            onClick={() => void handleDuplicateActiveProfile()}
+          >
+            <Copy size={12} /> Duplicate
+          </button>
+          <label className="uz-btn sm" style={{ cursor: "pointer" }} title="Import JSON or AutoEQ .txt">
+            <FileUp size={12} /> Import
+            <input
+              type="file"
+              accept=".json,.txt"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleStudioImport(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="uz-btn sm"
+            title="Export portable JSON"
+            onClick={() =>
+              downloadText(
+                `${profile.name.replace(/\s+/g, "-")}.uzjam.json`,
+                JSON.stringify(profile, null, 2),
+              )
+            }
+          >
+            <Download size={12} /> Export
+          </button>
+          {activePresetEntry && !activePresetEntry.isBuiltin && (
             <button
               type="button"
-              className="uz-btn sm"
-              disabled={!canUndo}
-              onClick={undo}
-              aria-label="Undo EQ edit"
-              title="Undo (Ctrl+Z)"
+              className="uz-btn sm danger"
+              aria-label={`Delete profile ${activePresetEntry.name}`}
+              onClick={() => {
+                void deletePresetEntry(activePresetEntry.id);
+                notify(`Deleted profile "${activePresetEntry.name}"`, "info");
+              }}
             >
-              <Undo2 size={13} />
+              <Trash2 size={12} />
             </button>
-            <button
-              type="button"
-              className="uz-btn sm"
-              disabled={!canRedo}
-              onClick={redo}
-              aria-label="Redo EQ edit"
-              title="Redo (Ctrl+Y)"
-            >
-              <Redo2 size={13} />
-            </button>
-            <button type="button" className="uz-btn sm" onClick={resetAllEq}>
-              <RotateCcw size={13} /> Reset EQ
-            </button>
-            <button
-              type="button"
-              className={`uz-btn sm ${profile.dsp.enabled ? "primary" : ""}`}
-              onClick={toggleDspBypass}
-            >
-              <Power size={13} /> {profile.dsp.enabled ? "EQ ACTIVE" : "BYPASSED"}
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* Integrated Profile Workflow Dock (Select, Save, Duplicate, Import, Export, Delete) */}
-        <div
-          className="uz-well"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            flexWrap: "wrap",
-            padding: "7px 10px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", flex: 1 }}>
-            <label htmlFor="studio-profile-select" style={{ fontSize: 11.5, fontWeight: 700, color: "var(--text-secondary)" }}>
-              PROFILE:
-            </label>
-            <select
-              id="studio-profile-select"
-              className="uz-select"
-              style={{ height: 30, minWidth: 200 }}
-              value={preferences.activePresetId || ""}
-              onChange={(e) => e.target.value && selectPreset(e.target.value)}
-            >
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.category})
-                </option>
-              ))}
-            </select>
-            <span className="uz-badge">{inferBankLayout(profile)}-BAND</span>
-            <span className="uz-badge">{profile.filters.length} FILTERS</span>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <div className="uz-seg" role="group" aria-label="A/B Comparison">
             <button
               type="button"
-              className="uz-btn sm primary"
-              onClick={() => {
-                setSaveProfileName(`${profile.name} Custom`);
-                setSaveDialogOpen(true);
-              }}
+              className={abSlot === "A" ? "active" : ""}
+              onClick={() => switchAbSlot("A")}
             >
-              <Save size={12} /> Save As
+              Slot A
             </button>
-            <button type="button" className="uz-btn sm" onClick={() => void handleDuplicateActiveProfile()}>
-              <Copy size={12} /> Duplicate
-            </button>
-            <label className="uz-btn sm" style={{ cursor: "pointer" }}>
-              <FileUp size={12} /> Import
-              <input
-                type="file"
-                accept=".json,.txt"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleStudioImport(f);
-                  e.target.value = "";
-                }}
-              />
-            </label>
             <button
               type="button"
-              className="uz-btn sm"
-              onClick={() =>
-                downloadText(
-                  `${profile.name.replace(/\s+/g, "-")}.uzjam.json`,
-                  JSON.stringify(profile, null, 2),
-                )
-              }
+              className={abSlot === "B" ? "active" : ""}
+              onClick={() => switchAbSlot("B")}
             >
-              <Download size={12} /> Export
+              Slot B
             </button>
-            {activePresetEntry && !activePresetEntry.isBuiltin && (
-              <button
-                type="button"
-                className="uz-btn sm danger"
-                aria-label={`Delete profile ${activePresetEntry.name}`}
-                onClick={() => {
-                  void deletePresetEntry(activePresetEntry.id);
-                  notify(`Deleted profile "${activePresetEntry.name}"`, "info");
-                }}
-              >
-                <Trash2 size={12} />
-              </button>
-            )}
           </div>
+          <button type="button" className="uz-btn sm" onClick={copyAToB} title="Copy Slot A into Slot B">
+            A→B
+          </button>
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              fontSize: 11.5,
+              color: "var(--text-secondary)",
+              cursor: "pointer",
+            }}
+            title="Level-match Slot A and Slot B loudness during comparison"
+          >
+            <input
+              type="checkbox"
+              checked={levelMatchedCompare}
+              onChange={(e) => setLevelMatchedCompare(e.target.checked)}
+            />
+            Match
+          </label>
+          <button
+            type="button"
+            className="uz-btn sm"
+            disabled={!canUndo}
+            onClick={undo}
+            aria-label="Undo EQ edit"
+            title="Undo (Ctrl+Z)"
+          >
+            <Undo2 size={13} />
+          </button>
+          <button
+            type="button"
+            className="uz-btn sm"
+            disabled={!canRedo}
+            onClick={redo}
+            aria-label="Redo EQ edit"
+            title="Redo (Ctrl+Y)"
+          >
+            <Redo2 size={13} />
+          </button>
+          <button type="button" className="uz-btn sm" onClick={resetAllEq}>
+            <RotateCcw size={12} /> Reset
+          </button>
+          <button
+            type="button"
+            className={`uz-btn sm ${profile.dsp.enabled ? "primary" : ""}`}
+            onClick={toggleDspBypass}
+          >
+            <Power size={13} /> {profile.dsp.enabled ? "EQ ACTIVE" : "BYPASSED"}
+          </button>
         </div>
       </div>
 
-      {/* Headroom & Clipping Protection Control Bar (Shared across BOTH Basic and Advanced!) */}
-      <section className="uz-panel" style={{ gap: 10 }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 10,
-          }}
-        >
+      {/* ====================================================================
+          2. HERO FULL-BLEED FABFILTER × ANALOG RECESSED OBSIDIAN GLASS CANVAS
+             (Always front-and-center in BOTH Basic & Advanced!)
+         ==================================================================== */}
+      <section className="uz-glass-frame">
+        {/* Top Glass HUD Controls */}
+        <div className="uz-glass-hud">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span className="uz-panel-title">Headroom &amp; Clipping Policy</span>
-            <div className="uz-seg" role="group" aria-label="Clipping protection policy">
-              {(["auto", "smooth", "curve", "allowClipping"] as ClippingPolicy[]).map((pol) => (
+            <span className="mono" style={{ color: "#ffd07a", fontWeight: 800 }}>
+              ● {activeHp ? `${activeHp.brand} ${activeHp.model}` : "MASTERING EQ"} ·{" "}
+              {(activeSampleRateHz / 1000).toFixed(1)} kHz
+            </span>
+
+            {mode === "advanced" ? (
+              <>
+                <div className="uz-seg" role="group" aria-label="Advanced EQ band bank layout">
+                  {([10, 15, 30] as AdvancedBankLayout[]).map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      className={currentBankLayout === count ? "active" : ""}
+                      onClick={() => requestBankLayout(count)}
+                    >
+                      {count}-Band
+                    </button>
+                  ))}
+                </div>
                 <button
-                  key={pol}
                   type="button"
-                  className={profile.dsp.clippingPolicy === pol ? "active" : ""}
-                  onClick={() => handlePolicySelect(pol)}
-                  title={POLICY_INFO[pol].summary}
+                  className="uz-btn sm primary"
+                  onClick={() => addFilterAt(1000, 0, "peak")}
                 >
-                  {POLICY_INFO[pol].label}
+                  <Plus size={12} /> Add Filter ({profile.filters.length}/{MAX_PARAMETRIC_FILTERS})
+                </button>
+                {previousBankRecovery && (
+                  <button type="button" className="uz-btn sm active" onClick={restorePreviousBank}>
+                    <RotateCcw size={12} /> Restore Previous Tuning
+                  </button>
+                )}
+              </>
+            ) : (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: "#e8e0d5", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={geq.enabled}
+                  onChange={(e) =>
+                    updateProfile((p) => {
+                      p.dsp.chain.graphicEq.enabled = e.target.checked;
+                      return p;
+                    }, true)
+                  }
+                />
+                Tone &amp; 10-Band GEQ Active
+              </label>
+            )}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <div className="uz-seg" aria-label="Channel response view">
+              {(["stereo", "left", "right"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={channelView === c ? "active" : ""}
+                  onClick={() => setChannelView(c)}
+                >
+                  {c === "stereo" ? "L+R" : c === "left" ? "L" : "R"}
                 </button>
               ))}
             </div>
+            <div className="uz-seg" title="Gain scale zoom">
+              {([6, 12, 18, 30] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={gainRangeDb === r ? "active" : ""}
+                  onClick={() => setGainRangeDb(r)}
+                >
+                  ±{r}
+                </button>
+              ))}
+            </div>
+            <select
+              className="uz-select"
+              style={{ height: 26, fontSize: 11, background: "#141210", color: "#f3efe9", borderColor: "rgba(245,214,162,0.22)" }}
+              aria-label="Frequency axis zoom"
+              value={`${freqZoom[0]}-${freqZoom[1]}`}
+              onChange={(e) => {
+                const [a, b] = e.target.value.split("-").map(Number);
+                setFreqZoom([a!, b!]);
+              }}
+            >
+              <option value="20-20000">20 Hz–20 kHz</option>
+              <option value="20-500">20–500 Hz (Bass)</option>
+              <option value="200-6000">200–6 kHz (Mids)</option>
+              <option value="2000-20000">2–20 kHz (Air)</option>
+            </select>
+            <select
+              className="uz-select"
+              style={{ height: 26, fontSize: 11, background: "#141210", color: "#f3efe9", borderColor: "rgba(245,214,162,0.22)" }}
+              aria-label="Graph smoothing"
+              value={smoothing}
+              onChange={(e) => setSmoothing(e.target.value as SmoothingMode)}
+            >
+              <option value="none">Smooth: Off</option>
+              <option value="oct24">1/24 Oct</option>
+              <option value="oct12">1/12 Oct</option>
+              <option value="oct6">1/6 Oct</option>
+              <option value="oct3">1/3 Oct</option>
+            </select>
+            <button
+              type="button"
+              className={`uz-btn sm ${showSpectrum ? "active" : ""}`}
+              style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+              onClick={() => setShowSpectrum((v) => !v)}
+            >
+              FFT
+            </button>
+            {mode === "advanced" && (
+              <>
+                <button
+                  type="button"
+                  className={`uz-btn sm ${showIndividual ? "active" : ""}`}
+                  style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+                  onClick={() => setShowIndividual((v) => !v)}
+                >
+                  Fill
+                </button>
+                <button
+                  type="button"
+                  className={`uz-btn sm ${showStockFr ? "active" : ""}`}
+                  style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+                  onClick={() => setShowStockFr((v) => !v)}
+                >
+                  Stock FR
+                </button>
+                <button
+                  type="button"
+                  className={`uz-btn sm ${showTarget ? "active" : ""}`}
+                  style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+                  onClick={() => setShowTarget((v) => !v)}
+                >
+                  Target
+                </button>
+                <button
+                  type="button"
+                  className={`uz-btn sm ${showPredicted ? "active" : ""}`}
+                  style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+                  onClick={() => setShowPredicted((v) => !v)}
+                >
+                  Est.
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="uz-btn sm"
+              style={{ height: 26, padding: "0 7px", fontSize: 11 }}
+              title="Reset zoom"
+              onClick={() => {
+                setFreqZoom([20, 20000]);
+                setGainRangeDb(18);
+              }}
+            >
+              <ZoomIn size={11} />
+            </button>
+          </div>
+        </div>
+
+        {/* Full-Width Interactive Mastering Graph */}
+        <ParametricGraph
+          filters={profile.filters}
+          selectedFilterId={selectedFilter?.id ?? null}
+          auditionFilterId={auditionFilterId}
+          analysis={analysis}
+          visualizer={visualizer}
+          stockFrCurve={activeHp?.measurement?.points ?? null}
+          stockFrLabel={activeHp?.measurement ? `${activeHp.brand} ${activeHp.model} (Measured)` : null}
+          targetCurve={activeTarget?.points ?? null}
+          targetLabel={activeTarget?.name ?? null}
+          showSpectrum={showSpectrum}
+          showStockFr={showStockFr}
+          showTarget={showTarget}
+          showPredicted={showPredicted}
+          showIndividual={mode === "advanced" && showIndividual}
+          channelView={channelView}
+          gainRangeDb={gainRangeDb}
+          freqZoom={freqZoom}
+          smoothing={smoothing}
+          graphColor={preferences.graphColor || undefined}
+          height={262}
+          onSelectFilter={(id) => {
+            setSelectedFilterId(id);
+            if (id && mode === "advanced") setAdvDockTab("inspector");
+          }}
+          onUpdateFilter={updateFilterById}
+          onAddFilterAt={addFilterAt}
+          onDeleteFilter={deleteFilterById}
+          onToggleAudition={(id) => setAuditionFilterId(auditionFilterId === id ? null : id)}
+          onResetZoom={() => {
+            setFreqZoom([20, 20000]);
+            setGainRangeDb(18);
+          }}
+        />
+      </section>
+
+      {/* Visible Underlying Advanced Tuning Notice in Basic Mode (Audit Finding #22) */}
+      {mode === "basic" && underlyingAdvancedFilters.length > 0 && (
+        <div
+          className="uz-panel"
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 10,
+            padding: "8px 14px",
+            borderColor: "var(--accent)",
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+            <Info size={14} color="var(--accent-bright)" />
+            <span>
+              <strong>Underlying Advanced tuning active:</strong> {underlyingAdvancedFilters.length}{" "}
+              parametric filter{underlyingAdvancedFilters.length > 1 ? "s are" : " is"} processing
+              alongside Basic tone controls (curve peak +{(hr?.maximumEqGainDb ?? 0).toFixed(1)} dB).
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="uz-btn sm" onClick={() => setMode("advanced")}>
+              Inspect in Advanced
+            </button>
+            <button type="button" className="uz-btn sm danger" onClick={flattenAdvancedFilters}>
+              Flatten Advanced Filters
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          3. UNIFIED ANALOG CONSOLE DOCK (Left 8-Col Controls + Right 4-Col VU & Headroom)
+         ==================================================================== */}
+      <div className="uz-grid-12">
+        {/* LEFT/CENTER DOCK (8 cols): Basic Knobs/Faders/Presets OR Advanced Inspector/Faders/Bank */}
+        <section className="uz-panel uz-col-8" style={{ justifyContent: "flex-start", gap: 12 }}>
+          {mode === "basic" ? (
+            <>
+              <div className="uz-panel-header" style={{ flexWrap: "wrap" }}>
+                <span className="uz-panel-title">
+                  Basic Analog Tone Console · Synchronized with Curve Above
+                </span>
+                <div className="uz-seg" role="tablist" aria-label="Basic studio dock tabs">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={basicDockTab === "knobs"}
+                    className={basicDockTab === "knobs" ? "active" : ""}
+                    onClick={() => setBasicDockTab("knobs")}
+                  >
+                    6 Tone Knobs
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={basicDockTab === "faders"}
+                    className={basicDockTab === "faders" ? "active" : ""}
+                    onClick={() => setBasicDockTab("faders")}
+                  >
+                    10-Band Faders
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={basicDockTab === "presets"}
+                    className={basicDockTab === "presets" ? "active" : ""}
+                    onClick={() => setBasicDockTab("presets")}
+                  >
+                    13 Presets
+                  </button>
+                </div>
+              </div>
+
+              {basicDockTab === "knobs" && (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-around",
+                    alignItems: "flex-start",
+                    flexWrap: "wrap",
+                    gap: 12,
+                    padding: "8px 0",
+                  }}
+                >
+                  {BASIC_TONE_CONTROLS.map((ctrl) => (
+                    <div
+                      key={ctrl.key}
+                      title={ctrl.detail}
+                      style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}
+                    >
+                      <RotaryKnob
+                        label={ctrl.label}
+                        value={geq[ctrl.key]}
+                        min={-12}
+                        max={12}
+                        bipolar
+                        unit="dB"
+                        size={60}
+                        onChange={(v) => setToneControl(ctrl.key, v)}
+                      />
+                      <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{ctrl.region}</span>
+                    </div>
+                  ))}
+                  <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch" }} />
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+                    <RotaryKnob
+                      label="PREAMP"
+                      value={profile.dsp.preampDb}
+                      min={-24}
+                      max={12}
+                      bipolar
+                      unit="dB"
+                      size={60}
+                      accentColor="var(--accent-warm)"
+                      onChange={(v) =>
+                        updateProfile((p) => {
+                          p.dsp.preampDb = v;
+                          return p;
+                        }, true)
+                      }
+                    />
+                    <input
+                      type="number"
+                      aria-label="Exact preamp dB"
+                      className="uz-input mono"
+                      style={{ width: 68, height: 24, padding: "2px 6px", fontSize: 11, textAlign: "center" }}
+                      step={0.1}
+                      value={profile.dsp.preampDb}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) {
+                          updateProfile((p) => {
+                            p.dsp.preampDb = val;
+                            return p;
+                          }, true);
+                        }
+                      }}
+                    />
+                  </div>
+                  <RotaryKnob
+                    label="BALANCE"
+                    value={routing.balance * 100}
+                    min={-100}
+                    max={100}
+                    step={1}
+                    precision={0}
+                    bipolar
+                    unit="%"
+                    size={60}
+                    onChange={(v) =>
+                      updateProfile((p) => {
+                        p.dsp.chain.channelRouting.enabled = true;
+                        p.dsp.chain.channelRouting.balance = v / 100;
+                        return p;
+                      }, true)
+                    }
+                  />
+                </div>
+              )}
+
+              {basicDockTab === "faders" && (
+                <div className="uz-fader-bank">
+                  {GRAPHIC_EQ_FREQUENCIES.map((freq, idx) => (
+                    <StudioFader
+                      key={freq}
+                      label={BAND_LABELS[idx]!}
+                      value={geq.bandsDb[idx] ?? 0}
+                      min={-15}
+                      max={15}
+                      step={0.5}
+                      onChange={(db) => setGraphicBand(idx, db)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {basicDockTab === "presets" && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(125px, 1fr))", gap: 8 }}>
+                  {builtinPresets.map((preset) => {
+                    const active = preferences.activePresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`uz-macro-pad ${active ? "active" : ""}`}
+                        style={{ minHeight: 46, padding: "7px 10px" }}
+                        onClick={() => selectPreset(preset.id)}
+                        title={preset.description}
+                      >
+                        <div style={{ fontSize: 12, fontWeight: 700 }}>{preset.name}</div>
+                        <div className="mono" style={{ fontSize: 10, opacity: 0.72 }}>{preset.category}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="uz-panel-header" style={{ flexWrap: "wrap" }}>
+                <span className="uz-panel-title">
+                  {selectedFilter
+                    ? `Selected Band #${profile.filters.findIndex((f) => f.id === selectedFilter.id) + 1} · ${selectedFilter.kind.toUpperCase()}`
+                    : "Parametric Band Console"}
+                </span>
+                <div className="uz-seg" role="tablist" aria-label="Advanced studio dock tabs">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={advDockTab === "inspector"}
+                    className={advDockTab === "inspector" ? "active" : ""}
+                    onClick={() => setAdvDockTab("inspector")}
+                  >
+                    Band Inspector
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={advDockTab === "faders"}
+                    className={advDockTab === "faders" ? "active" : ""}
+                    onClick={() => setAdvDockTab("faders")}
+                  >
+                    Fader Rack ({profile.filters.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={advDockTab === "bank"}
+                    className={advDockTab === "bank" ? "active" : ""}
+                    onClick={() => setAdvDockTab("bank")}
+                  >
+                    Filter List
+                  </button>
+                </div>
+              </div>
+
+              {advDockTab === "inspector" && (
+                selectedFilter ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <select
+                          className="uz-select"
+                          style={{ height: 30 }}
+                          aria-label="Filter type"
+                          value={selectedFilter.kind}
+                          onChange={(e) =>
+                            updateFilterById(selectedFilter.id, { kind: e.target.value as FilterKind })
+                          }
+                        >
+                          <option value="peak">Bell / Peak</option>
+                          <option value="lowShelf">Low Shelf</option>
+                          <option value="highShelf">High Shelf</option>
+                          <option value="lowPass">Low Pass</option>
+                          <option value="highPass">High Pass</option>
+                          <option value="notch">Notch</option>
+                          <option value="bandPass">Band Pass</option>
+                          <option value="allPass">All Pass</option>
+                        </select>
+                        <select
+                          className="uz-select"
+                          style={{ height: 30 }}
+                          aria-label="Filter channel"
+                          value={selectedFilter.channel}
+                          onChange={(e) =>
+                            updateFilterById(selectedFilter.id, { channel: e.target.value as ChannelMode })
+                          }
+                        >
+                          <option value="stereo">Stereo (L + R)</option>
+                          <option value="left">Left Only</option>
+                          <option value="right">Right Only</option>
+                        </select>
+                        {(selectedFilter.kind === "lowPass" || selectedFilter.kind === "highPass") && (
+                          <select
+                            className="uz-select"
+                            style={{ height: 30 }}
+                            aria-label="Filter slope"
+                            value={selectedFilter.slopeDbPerOct || 12}
+                            onChange={(e) =>
+                              updateFilterById(selectedFilter.id, { slopeDbPerOct: Number(e.target.value) })
+                            }
+                          >
+                            <option value={12}>12 dB/oct</option>
+                            <option value={24}>24 dB/oct</option>
+                            <option value={36}>36 dB/oct</option>
+                            <option value={48}>48 dB/oct</option>
+                          </select>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`uz-btn sm ${selectedFilter.enabled ? "active" : ""}`}
+                          onClick={() => updateFilterById(selectedFilter.id, { enabled: !selectedFilter.enabled })}
+                        >
+                          {selectedFilter.enabled ? "Active" : "Bypassed"}
+                        </button>
+                        <button
+                          type="button"
+                          className={`uz-btn sm ${auditionFilterId === selectedFilter.id ? "primary" : ""}`}
+                          onClick={() =>
+                            setAuditionFilterId(auditionFilterId === selectedFilter.id ? null : selectedFilter.id)
+                          }
+                        >
+                          Solo
+                        </button>
+                        <button
+                          type="button"
+                          className="uz-btn sm danger"
+                          aria-label="Delete selected filter"
+                          onClick={() => deleteFilterById(selectedFilter.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                      {FILTER_DESCRIPTIONS[selectedFilter.kind]}
+                    </div>
+
+                    {/* 4 Weighted Knobs + Unclamped Precise Numeric Inputs */}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+                        <RotaryKnob
+                          label="FREQ"
+                          value={selectedFilter.frequencyHz}
+                          min={20}
+                          max={20000}
+                          step={1}
+                          defaultValue={1000}
+                          precision={0}
+                          unit="Hz"
+                          size={60}
+                          onChange={(v) => updateFilterById(selectedFilter.id, { frequencyHz: v })}
+                        />
+                        <input
+                          type="number"
+                          aria-label="Exact filter frequency Hz"
+                          className="uz-input mono"
+                          style={{ width: 92, height: 26, fontSize: 11.5, textAlign: "center" }}
+                          step={1}
+                          min={0.1}
+                          value={selectedFilter.frequencyHz}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              updateFilterById(selectedFilter.id, { frequencyHz: v }, true);
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+                        <RotaryKnob
+                          label="GAIN"
+                          value={selectedFilter.gainDb}
+                          min={-24}
+                          max={24}
+                          step={0.1}
+                          bipolar
+                          unit="dB"
+                          size={60}
+                          onChange={(v) => updateFilterById(selectedFilter.id, { gainDb: v })}
+                        />
+                        <input
+                          type="number"
+                          aria-label="Exact filter gain dB (unclamped)"
+                          className="uz-input mono"
+                          style={{ width: 92, height: 26, fontSize: 11.5, textAlign: "center" }}
+                          step={0.1}
+                          value={selectedFilter.gainDb}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateFilterById(selectedFilter.id, { gainDb: v }, true);
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+                        <RotaryKnob
+                          label="Q FACTOR"
+                          value={selectedFilter.q}
+                          min={0.1}
+                          max={20}
+                          step={0.05}
+                          defaultValue={1.41}
+                          precision={2}
+                          size={60}
+                          onChange={(v) => updateFilterById(selectedFilter.id, { q: v })}
+                        />
+                        <input
+                          type="number"
+                          aria-label="Exact filter Q factor"
+                          className="uz-input mono"
+                          style={{ width: 92, height: 26, fontSize: 11.5, textAlign: "center" }}
+                          step={0.05}
+                          min={0.01}
+                          value={selectedFilter.q}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              updateFilterById(selectedFilter.id, { q: v }, true);
+                            }
+                          }}
+                        />
+                      </div>
+
+                      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+                        <RotaryKnob
+                          label="PREAMP"
+                          value={profile.dsp.preampDb}
+                          min={-24}
+                          max={12}
+                          bipolar
+                          unit="dB"
+                          size={60}
+                          accentColor="var(--accent-warm)"
+                          onChange={(v) =>
+                            updateProfile((p) => {
+                              p.dsp.preampDb = v;
+                              return p;
+                            }, true)
+                          }
+                        />
+                        <input
+                          type="number"
+                          aria-label="Exact preamp dB (unclamped)"
+                          className="uz-input mono"
+                          style={{ width: 92, height: 26, fontSize: 11.5, textAlign: "center" }}
+                          step={0.1}
+                          value={profile.dsp.preampDb}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateProfile((p) => {
+                                p.dsp.preampDb = v;
+                                return p;
+                              }, true);
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: 24, color: "var(--text-secondary)", textAlign: "center" }}>
+                    Pick a <strong>10-Band, 15-Band, or 30-Band</strong> layout above, double-click anywhere on the graph, or click <strong>Add Filter</strong>.
+                  </div>
+                )
+              )}
+
+              {advDockTab === "faders" && (
+                profile.filters.length > 0 ? (
+                  <div style={{ overflowX: "auto", paddingBottom: 4 }}>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: `repeat(${profile.filters.length}, minmax(48px, 1fr))`,
+                        gap: 6,
+                        minWidth: profile.filters.length > 12 ? profile.filters.length * 54 : undefined,
+                      }}
+                    >
+                      {profile.filters.map((f) => (
+                        <div
+                          key={f.id}
+                          onClick={() => setSelectedFilterId(f.id)}
+                          style={{
+                            borderRadius: 8,
+                            outline: selectedFilter?.id === f.id ? "2px solid var(--accent)" : undefined,
+                          }}
+                        >
+                          <StudioFader
+                            label={fmtFreqShort(f.frequencyHz)}
+                            value={Math.max(-18, Math.min(18, f.gainDb))}
+                            min={-18}
+                            max={18}
+                            step={0.5}
+                            onChange={(db) => updateFilterById(f.id, { gainDb: db }, true)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: 22, textAlign: "center", color: "var(--text-secondary)" }}>
+                    No parametric filters in this profile yet. Select 10-Band, 15-Band, or 30-Band above.
+                  </div>
+                )
+              )}
+
+              {advDockTab === "bank" && (
+                <div style={{ maxHeight: 205, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                  {profile.filters.map((f, i) => (
+                    <div
+                      key={f.id}
+                      onClick={() => {
+                        setSelectedFilterId(f.id);
+                        setAdvDockTab("inspector");
+                      }}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "30px 76px 80px 76px 60px 54px 28px",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "5px 8px",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                        background: selectedFilter?.id === f.id ? "var(--accent-dim)" : "var(--bg-well)",
+                        border: `1px solid ${selectedFilter?.id === f.id ? "var(--accent)" : "var(--border-subtle)"}`,
+                        opacity: f.enabled ? 1 : 0.48,
+                        fontSize: 11.5,
+                      }}
+                    >
+                      <span className="mono" style={{ color: "var(--text-muted)" }}>#{i + 1}</span>
+                      <span style={{ fontWeight: 600 }}>{f.kind}</span>
+                      <span className="mono">
+                        {f.frequencyHz >= 1000 ? `${(f.frequencyHz / 1000).toFixed(2)}k` : `${Math.round(f.frequencyHz)} Hz`}
+                      </span>
+                      <span
+                        className="mono"
+                        style={{
+                          color: f.gainDb > 0 ? "var(--accent-bright)" : f.gainDb < 0 ? "var(--accent-warm)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {f.gainDb >= 0 ? "+" : ""}{f.gainDb.toFixed(1)} dB
+                      </span>
+                      <span className="mono">Q {f.q.toFixed(2)}</span>
+                      <span style={{ fontSize: 10.5, textTransform: "uppercase", color: "var(--text-secondary)" }}>
+                        {f.channel === "stereo" ? "L+R" : f.channel}
+                      </span>
+                      <button
+                        type="button"
+                        className="uz-btn sm"
+                        style={{ height: 22, padding: 0 }}
+                        aria-label={`Delete filter ${i + 1}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteFilterById(f.id);
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  ))}
+                  {!profile.filters.length && (
+                    <div style={{ padding: 18, textAlign: "center", color: "var(--text-secondary)", fontSize: 12 }}>
+                      Flat filter bank (0 filters). Double-click the graph or pick a 10/15/30-band layout above.
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </section>
+
+        {/* RIGHT DOCK (4 cols): TWIN BACKLIT ANALOG VU + HEADROOM & CLIPPING PROTECTION */}
+        <section className="uz-panel uz-col-4" style={{ justifyContent: "space-between", gap: 9 }}>
+          <div className="uz-panel-header">
+            <span className="uz-panel-title">Analog VU &amp; Headroom Protection</span>
+            <button
+              type="button"
+              className="uz-btn sm"
+              style={{ height: 24, padding: "0 7px", fontSize: 10.5 }}
               aria-label="Compare Curve vs Smooth policies"
               onClick={() => setShowPolicyHelp((v) => !v)}
             >
-              <Info size={12} /> Curve vs Smooth
+              <Info size={11} /> Policy Info
             </button>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            {/* Direct Manual Headroom & Safety Margin numeric controls right here in BOTH modes */}
+          {/* Embedded Twin Warm Backlit Analog VU Meters */}
+          <div className="uz-glass-frame" style={{ padding: 4 }}>
+            <VisualizerCanvas
+              snapshot={visualizer}
+              config={{
+                ...preferences.visualizer,
+                colorScheme: preferences.meterStyle || "amber-warm",
+              }}
+              modeOverride="classic-vu"
+              height={104}
+              compact
+            />
+          </div>
+
+          {/* 2×2 XENEON Tactile Clipping Policy Touch Pads */}
+          <div
+            style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}
+            role="group"
+            aria-label="Clipping protection policy"
+          >
+            {(["auto", "smooth", "curve", "allowClipping"] as ClippingPolicy[]).map((pol) => {
+              const active = profile.dsp.clippingPolicy === pol;
+              return (
+                <button
+                  key={pol}
+                  type="button"
+                  className={`uz-macro-pad ${active ? (pol === "allowClipping" ? "danger-on" : "active") : ""}`}
+                  style={{ minHeight: 38, padding: "5px 9px", gap: 1 }}
+                  onClick={() => handlePolicySelect(pol)}
+                  title={POLICY_INFO[pol].summary}
+                >
+                  <div style={{ fontSize: 11.5, fontWeight: 800 }}>{POLICY_INFO[pol].label}</div>
+                  <div className="mono" style={{ fontSize: 9.5, opacity: 0.78 }}>{POLICY_INFO[pol].short}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Direct Headroom / Margin / Limiter Controls (Available in BOTH Basic & Advanced) */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, fontSize: 11.5 }}>
             {(profile.dsp.clippingPolicy === "curve" || profile.dsp.clippingPolicy === "smooth") && (
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                 Manual Headroom (dB)
                 <input
                   type="number"
                   className="uz-input mono"
-                  style={{ width: 78, height: 28 }}
+                  style={{ width: 66, height: 25, padding: "2px 6px" }}
                   step={0.1}
                   min={0}
                   value={profile.dsp.manualHeadroomDb}
@@ -693,12 +1466,13 @@ export const EqualizerView: React.FC = () => {
               </label>
             )}
             {profile.dsp.clippingPolicy !== "allowClipping" && (
-              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
-                Safety Margin (dB)
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                Margin
                 <input
                   type="number"
+                  aria-label="Safety Margin (dB)"
                   className="uz-input mono"
-                  style={{ width: 72, height: 28 }}
+                  style={{ width: 58, height: 25, padding: "2px 6px" }}
                   step={0.1}
                   min={0}
                   value={profile.dsp.safetyMarginDb}
@@ -714,849 +1488,70 @@ export const EqualizerView: React.FC = () => {
                 />
               </label>
             )}
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: 12,
-                cursor: "pointer",
-              }}
-            >
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
               <input
                 type="checkbox"
                 checked={profile.dsp.limiterEnabled}
                 onChange={(e) => handleLimiterToggle(e.target.checked)}
               />
-              5 ms Look-Ahead Limiter
+              5 ms Limiter
             </label>
           </div>
-        </div>
 
-        {/* Separate Unmistakable Readouts: Requested Preamp, Applied Headroom, Effective Gain, Limiter State */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))",
-            gap: 8,
-          }}
-        >
-          <div className="uz-well">
-            <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>REQUESTED PREAMP</div>
-            <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              {profile.dsp.preampDb >= 0 ? "+" : ""}
-              {profile.dsp.preampDb.toFixed(2)} dB
+          {/* Separate Unmistakable Readouts: Requested Preamp, Applied Headroom, Effective Gain, Limiter State */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6 }}>
+            <div className="uz-well" style={{ padding: "5px 8px" }}>
+              <div style={{ fontSize: 9.5, color: "var(--text-muted)" }}>REQUESTED PREAMP</div>
+              <div className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>
+                {profile.dsp.preampDb >= 0 ? "+" : ""}{profile.dsp.preampDb.toFixed(2)} dB
+              </div>
             </div>
-          </div>
-          <div className="uz-well">
-            <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>APPLIED HEADROOM</div>
-            <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              −{(hr?.appliedHeadroomDb ?? 0).toFixed(2)} dB{" "}
-              <span style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 500 }}>
-                (req −{(hr?.requiredHeadroomDb ?? 0).toFixed(1)})
-              </span>
+            <div className="uz-well" style={{ padding: "5px 8px" }}>
+              <div style={{ fontSize: 9.5, color: "var(--text-muted)" }}>APPLIED HEADROOM</div>
+              <div className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>
+                −{(hr?.appliedHeadroomDb ?? 0).toFixed(2)} dB
+              </div>
             </div>
-          </div>
-          <div className="uz-well">
-            <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>EFFECTIVE GAIN</div>
-            <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              {(hr?.effectivePreampDb ?? 0) >= 0 ? "+" : ""}
-              {(hr?.effectivePreampDb ?? 0).toFixed(2)} dB
-              {profile.dsp.clippingPolicy === "smooth" && (
-                <span style={{ fontSize: 11, color: "var(--accent-bright)", marginLeft: 6 }}>
-                  ×{(hr?.smoothingFactor ?? 1).toFixed(2)}
+            <div className="uz-well" style={{ padding: "5px 8px" }}>
+              <div style={{ fontSize: 9.5, color: "var(--text-muted)" }}>EFFECTIVE GAIN</div>
+              <div className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>
+                {(hr?.effectivePreampDb ?? 0) >= 0 ? "+" : ""}{(hr?.effectivePreampDb ?? 0).toFixed(2)} dB
+                {profile.dsp.clippingPolicy === "smooth" && (
+                  <span style={{ fontSize: 10.5, color: "var(--accent-bright)", marginLeft: 4 }}>
+                    ×{(hr?.smoothingFactor ?? 1).toFixed(2)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="uz-well" style={{ padding: "5px 8px" }}>
+              <div style={{ fontSize: 9.5, color: "var(--text-muted)" }}>LIMITER &amp; MARGIN</div>
+              <div className="mono" style={{ fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {limiterStatusLabel}
                 </span>
-              )}
-            </div>
-          </div>
-          <div className="uz-well">
-            <div style={{ fontSize: 10.5, color: "var(--text-muted)" }}>LIMITER &amp; MARGIN</div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, marginTop: 2 }}>
-              <span className="mono" style={{ fontSize: 12.5, fontWeight: 700 }}>
-                {limiterStatusLabel}
-              </span>
-              <span className={`uz-badge ${(hr?.predictedOverDb ?? 0) > 0.05 ? "danger" : "safe"}`}>
-                <ShieldCheck size={11} />
-                {(hr?.predictedOverDb ?? 0) > 0.05
-                  ? `OVER +${hr?.predictedOverDb.toFixed(1)}`
-                  : `+${(hr?.remainingMarginDb ?? 0).toFixed(1)} dB`}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {showPolicyHelp && (
-          <div className="uz-well" style={{ fontSize: 12, lineHeight: 1.5, color: "var(--text-secondary)" }}>
-            <strong>How the four clipping policies differ:</strong>
-            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              <li>
-                <strong>Auto:</strong> Scans DC→Nyquist at your actual route sample rate ({(activeSampleRateHz / 1000).toFixed(1)} kHz) and applies the full required headroom attenuation automatically.
-              </li>
-              <li>
-                <strong>Smooth:</strong> Keeps attenuation at your Manual Headroom budget and proportionally scales down positive filter boosts (leaving cuts untouched) so effective peaks stay within budget. Both the solid effective response curve and real audio use this exact factor.
-              </li>
-              <li>
-                <strong>Curve:</strong> Preserves your exact unscaled EQ transfer shape and applies your explicit Manual Headroom budget directly — ideal when you want exact curve geometry without peak scaling.
-              </li>
-              <li>
-                <strong>Allow clipping:</strong> Removes both automatic headroom reduction and the 5 ms limiter for raw unprotected signal flow.
-              </li>
-            </ul>
-          </div>
-        )}
-      </section>
-
-      {mode === "basic" ? (
-        <>
-          {/* Visible Underlying Advanced Tuning Notice (Audit Finding #22) */}
-          {underlyingAdvancedFilters.length > 0 && (
-            <div
-              className="uz-panel"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-                padding: "9px 14px",
-                borderColor: "var(--accent)",
-                flexWrap: "wrap",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-                <Info size={15} color="var(--accent-bright)" />
-                <span>
-                  <strong>Underlying Advanced tuning active:</strong> {underlyingAdvancedFilters.length}{" "}
-                  parametric filter{underlyingAdvancedFilters.length > 1 ? "s are" : " is"} processing
-                  alongside Basic tone controls (total curve peak +{(hr?.maximumEqGainDb ?? 0).toFixed(1)} dB).
+                <span style={{ color: (hr?.predictedOverDb ?? 0) > 0.05 ? "var(--danger)" : "var(--safe)", display: "inline-flex", alignItems: "center", gap: 2 }}>
+                  <ShieldCheck size={11} />
+                  {(hr?.predictedOverDb ?? 0) > 0.05
+                    ? `+${hr?.predictedOverDb.toFixed(1)}`
+                    : `+${(hr?.remainingMarginDb ?? 0).toFixed(1)}`}
                 </span>
               </div>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button type="button" className="uz-btn sm" onClick={() => setMode("advanced")}>
-                  Inspect in Advanced
-                </button>
-                <button type="button" className="uz-btn sm danger" onClick={flattenAdvancedFilters}>
-                  Flatten Advanced Filters
-                </button>
-              </div>
+            </div>
+          </div>
+
+          {showPolicyHelp && (
+            <div className="uz-well" style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--text-secondary)" }}>
+              <strong>Auto:</strong> Full DC→Nyquist scan ({(activeSampleRateHz / 1000).toFixed(1)} kHz) applies full required headroom.
+              <br />
+              <strong>Smooth:</strong> Scales positive boosts to fit Manual Headroom (cuts untouched; audio &amp; graph match).
+              <br />
+              <strong>Curve:</strong> Preserves exact unscaled EQ curve shape with your Manual Headroom.
+              <br />
+              <strong>Allow clipping:</strong> Disables both headroom reduction and the 5 ms limiter.
             </div>
           )}
-
-          {/* Quick DSP Preset Bank (All 13 Built-In Presets) */}
-          <section className="uz-panel">
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">Studio &amp; Listening Presets (Real DSP Curves)</span>
-              <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                13 calibrated presets · click to engage immediately
-              </span>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {builtinPresets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`uz-btn sm ${preferences.activePresetId === preset.id ? "primary" : ""}`}
-                  onClick={() => selectPreset(preset.id)}
-                  title={preset.description}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Six Canonical Basic Musical Tone Controls + Preamp + Balance + Headroom */}
-          <section className="uz-panel">
-            <div className="uz-panel-header" style={{ flexWrap: "wrap" }}>
-              <span className="uz-panel-title">
-                Musical Tone Shaping (6 Controls) · Balance · Preamp
-              </span>
-              <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                Shared engine mapping · Drag or scroll · Shift for 0.1 dB fine precision · Double-click to zero
-              </span>
-            </div>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-around",
-                flexWrap: "wrap",
-                gap: 14,
-                padding: "6px 0",
-              }}
-            >
-              {BASIC_TONE_CONTROLS.map((ctrl) => (
-                <div
-                  key={ctrl.key}
-                  title={ctrl.detail}
-                  style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}
-                >
-                  <RotaryKnob
-                    label={ctrl.label}
-                    value={geq[ctrl.key]}
-                    min={-12}
-                    max={12}
-                    bipolar
-                    unit="dB"
-                    onChange={(v) => setToneControl(ctrl.key, v)}
-                  />
-                  <span style={{ fontSize: 10.5, color: "var(--text-muted)" }}>{ctrl.region}</span>
-                </div>
-              ))}
-              <div style={{ width: 1, background: "var(--border-subtle)", alignSelf: "stretch" }} />
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                <RotaryKnob
-                  label="PREAMP"
-                  value={profile.dsp.preampDb}
-                  min={-24}
-                  max={12}
-                  bipolar
-                  unit="dB"
-                  accentColor="var(--accent-warm)"
-                  onChange={(v) =>
-                    updateProfile((p) => {
-                      p.dsp.preampDb = v;
-                      return p;
-                    }, true)
-                  }
-                />
-                <input
-                  type="number"
-                  aria-label="Exact preamp dB"
-                  className="uz-input mono"
-                  style={{ width: 68, height: 24, padding: "2px 6px", fontSize: 11, textAlign: "center" }}
-                  step={0.1}
-                  value={profile.dsp.preampDb}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    if (Number.isFinite(val)) {
-                      updateProfile((p) => {
-                        p.dsp.preampDb = val;
-                        return p;
-                      }, true);
-                    }
-                  }}
-                />
-              </div>
-              <RotaryKnob
-                label="BALANCE"
-                value={routing.balance * 100}
-                min={-100}
-                max={100}
-                step={1}
-                precision={0}
-                bipolar
-                unit="%"
-                onChange={(v) =>
-                  updateProfile((p) => {
-                    p.dsp.chain.channelRouting.enabled = true;
-                    p.dsp.chain.channelRouting.balance = v / 100;
-                    return p;
-                  }, true)
-                }
-              />
-            </div>
-          </section>
-
-          {/* Synchronized 10-Band ISO Graphic Faders & Live Response Curve */}
-          <section className="uz-panel">
-            <div className="uz-panel-header" style={{ flexWrap: "wrap" }}>
-              <span className="uz-panel-title">10-Band ISO Graphic EQ &amp; Synchronized Curve</span>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <div className="uz-seg" role="group" aria-label="Basic EQ presentation">
-                  <button
-                    type="button"
-                    className={basicView === "faders" ? "active" : ""}
-                    onClick={() => setBasicView("faders")}
-                  >
-                    10-Band Faders
-                  </button>
-                  <button
-                    type="button"
-                    className={basicView === "curve" ? "active" : ""}
-                    onClick={() => setBasicView("curve")}
-                  >
-                    Live Curve Graph
-                  </button>
-                </div>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, cursor: "pointer" }}>
-                  <input
-                    type="checkbox"
-                    checked={geq.enabled}
-                    onChange={(e) =>
-                      updateProfile((p) => {
-                        p.dsp.chain.graphicEq.enabled = e.target.checked;
-                        return p;
-                      }, true)
-                    }
-                  />
-                  Graphic &amp; Tone EQ On
-                </label>
-              </div>
-            </div>
-
-            {basicView === "faders" ? (
-              <div className="uz-fader-bank">
-                {GRAPHIC_EQ_FREQUENCIES.map((freq, idx) => (
-                  <StudioFader
-                    key={freq}
-                    label={BAND_LABELS[idx]!}
-                    value={geq.bandsDb[idx] ?? 0}
-                    min={-15}
-                    max={15}
-                    step={0.5}
-                    onChange={(db) => setGraphicBand(idx, db)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <ParametricGraph
-                filters={profile.filters}
-                selectedFilterId={selectedFilter?.id ?? null}
-                auditionFilterId={auditionFilterId}
-                analysis={analysis}
-                visualizer={visualizer}
-                stockFrCurve={activeHp?.measurement?.points ?? null}
-                stockFrLabel={activeHp?.measurement ? `${activeHp.brand} ${activeHp.model} (Measured)` : null}
-                targetCurve={activeTarget?.points ?? null}
-                targetLabel={activeTarget?.name ?? null}
-                showSpectrum={showSpectrum}
-                showStockFr={showStockFr}
-                showTarget={showTarget}
-                showPredicted={showPredicted}
-                showIndividual={false}
-                channelView={channelView}
-                gainRangeDb={gainRangeDb}
-                freqZoom={freqZoom}
-                smoothing={smoothing}
-                graphColor={preferences.graphColor || undefined}
-                onSelectFilter={setSelectedFilterId}
-                onUpdateFilter={updateFilterById}
-                onAddFilterAt={addFilterAt}
-                onDeleteFilter={deleteFilterById}
-                onToggleAudition={(id) => setAuditionFilterId(auditionFilterId === id ? null : id)}
-                onResetZoom={() => {
-                  setFreqZoom([20, 20000]);
-                  setGainRangeDb(18);
-                }}
-              />
-            )}
-          </section>
-        </>
-      ) : (
-        <>
-          {/* Explicit 10-Band, 15-Band, 30-Band Layout Selector & View Mode */}
-          <section className="uz-panel">
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 8,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <span className="uz-panel-title">Bank Layout:</span>
-                <div className="uz-seg" role="group" aria-label="Advanced EQ band bank layout">
-                  {([10, 15, 30] as AdvancedBankLayout[]).map((count) => (
-                    <button
-                      key={count}
-                      type="button"
-                      className={currentBankLayout === count ? "active" : ""}
-                      onClick={() => requestBankLayout(count)}
-                    >
-                      {count}-Band
-                    </button>
-                  ))}
-                </div>
-                {previousBankRecovery && (
-                  <button type="button" className="uz-btn sm active" onClick={restorePreviousBank}>
-                    <RotateCcw size={12} /> Restore Previous Tuning
-                  </button>
-                )}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <div className="uz-seg" role="group" aria-label="Advanced editor view">
-                  <button
-                    type="button"
-                    className={advancedView === "both" ? "active" : ""}
-                    onClick={() => setAdvancedView("both")}
-                  >
-                    Curve + Faders
-                  </button>
-                  <button
-                    type="button"
-                    className={advancedView === "curve" ? "active" : ""}
-                    onClick={() => setAdvancedView("curve")}
-                  >
-                    Curve Only
-                  </button>
-                  <button
-                    type="button"
-                    className={advancedView === "faders" ? "active" : ""}
-                    onClick={() => setAdvancedView("faders")}
-                  >
-                    Fader Rack
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  className="uz-btn sm primary"
-                  onClick={() => addFilterAt(1000, 0, "peak")}
-                >
-                  <Plus size={12} /> Add Filter ({profile.filters.length}/{MAX_PARAMETRIC_FILTERS})
-                </button>
-              </div>
-            </div>
-
-            {/* Interactive Logarithmic Parametric Curve */}
-            {advancedView !== "faders" && (
-              <>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <div className="uz-seg">
-                      {(["stereo", "left", "right"] as const).map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          className={channelView === c ? "active" : ""}
-                          onClick={() => setChannelView(c)}
-                        >
-                          {c === "stereo" ? "L+R" : c === "left" ? "L" : "R"}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="uz-seg" title="Gain axis zoom">
-                      {([6, 12, 18, 30] as const).map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          className={gainRangeDb === r ? "active" : ""}
-                          onClick={() => setGainRangeDb(r)}
-                        >
-                          ±{r} dB
-                        </button>
-                      ))}
-                    </div>
-                    <select
-                      className="uz-select"
-                      style={{ height: 28, fontSize: 11.5 }}
-                      aria-label="Frequency axis zoom"
-                      value={`${freqZoom[0]}-${freqZoom[1]}`}
-                      onChange={(e) => {
-                        const [a, b] = e.target.value.split("-").map(Number);
-                        setFreqZoom([a!, b!]);
-                      }}
-                    >
-                      <option value="20-20000">20 Hz – 20 kHz (Full)</option>
-                      <option value="20-500">20 Hz – 500 Hz (Bass)</option>
-                      <option value="200-6000">200 Hz – 6 kHz (Midrange)</option>
-                      <option value="2000-20000">2 kHz – 20 kHz (Treble)</option>
-                    </select>
-                    <select
-                      className="uz-select"
-                      style={{ height: 28, fontSize: 11.5 }}
-                      aria-label="Graph smoothing"
-                      value={smoothing}
-                      onChange={(e) => setSmoothing(e.target.value as SmoothingMode)}
-                    >
-                      <option value="none">Smoothing: None</option>
-                      <option value="oct24">1/24 Octave</option>
-                      <option value="oct12">1/12 Octave</option>
-                      <option value="oct6">1/6 Octave</option>
-                      <option value="oct3">1/3 Octave</option>
-                    </select>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <button type="button" className={`uz-btn sm ${showSpectrum ? "active" : ""}`} onClick={() => setShowSpectrum((v) => !v)}>
-                      Live Spectrum
-                    </button>
-                    <button type="button" className={`uz-btn sm ${showIndividual ? "active" : ""}`} onClick={() => setShowIndividual((v) => !v)}>
-                      Filter Fill
-                    </button>
-                    <button type="button" className={`uz-btn sm ${showStockFr ? "active" : ""}`} onClick={() => setShowStockFr((v) => !v)}>
-                      Stock FR
-                    </button>
-                    <button type="button" className={`uz-btn sm ${showTarget ? "active" : ""}`} onClick={() => setShowTarget((v) => !v)}>
-                      Target
-                    </button>
-                    <button type="button" className={`uz-btn sm ${showPredicted ? "active" : ""}`} onClick={() => setShowPredicted((v) => !v)}>
-                      Corrected Est.
-                    </button>
-                    <button type="button" className="uz-btn sm" onClick={() => { setFreqZoom([20, 20000]); setGainRangeDb(18); }}>
-                      <ZoomIn size={12} /> Reset Zoom
-                    </button>
-                  </div>
-                </div>
-
-                <ParametricGraph
-                  filters={profile.filters}
-                  selectedFilterId={selectedFilter?.id ?? null}
-                  auditionFilterId={auditionFilterId}
-                  analysis={analysis}
-                  visualizer={visualizer}
-                  stockFrCurve={activeHp?.measurement?.points ?? null}
-                  stockFrLabel={activeHp?.measurement ? `${activeHp.brand} ${activeHp.model} (Measured)` : null}
-                  targetCurve={activeTarget?.points ?? null}
-                  targetLabel={activeTarget?.name ?? null}
-                  showSpectrum={showSpectrum}
-                  showStockFr={showStockFr}
-                  showTarget={showTarget}
-                  showPredicted={showPredicted}
-                  showIndividual={showIndividual}
-                  channelView={channelView}
-                  gainRangeDb={gainRangeDb}
-                  freqZoom={freqZoom}
-                  smoothing={smoothing}
-                  graphColor={preferences.graphColor || undefined}
-                  onSelectFilter={setSelectedFilterId}
-                  onUpdateFilter={updateFilterById}
-                  onAddFilterAt={addFilterAt}
-                  onDeleteFilter={deleteFilterById}
-                  onToggleAudition={(id) => setAuditionFilterId(auditionFilterId === id ? null : id)}
-                  onResetZoom={() => {
-                    setFreqZoom([20, 20000]);
-                    setGainRangeDb(18);
-                  }}
-                />
-              </>
-            )}
-
-            {/* Traditional Fixed-Band Fader Rack (10 / 15 / 30 Bands Synchronized Live!) */}
-            {advancedView !== "curve" && profile.filters.length > 0 && (
-              <div style={{ overflowX: "auto", paddingBottom: 4 }}>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: `repeat(${profile.filters.length}, minmax(48px, 1fr))`,
-                    gap: 6,
-                    minWidth: profile.filters.length > 12 ? profile.filters.length * 54 : undefined,
-                  }}
-                >
-                  {profile.filters.map((f) => (
-                    <div
-                      key={f.id}
-                      onClick={() => setSelectedFilterId(f.id)}
-                      style={{
-                        borderRadius: 6,
-                        outline:
-                          selectedFilter?.id === f.id ? "2px solid var(--accent)" : undefined,
-                      }}
-                    >
-                      <StudioFader
-                        label={fmtFreqShort(f.frequencyHz)}
-                        value={Math.max(-18, Math.min(18, f.gainDb))}
-                        min={-18}
-                        max={18}
-                        step={0.5}
-                        onChange={(db) => updateFilterById(f.id, { gainDb: db }, true)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {/* Selected Filter Precision Inspector (With Unclamped Numeric Inputs!) + Filter Bank List */}
-          <div className="uz-grid-2">
-            <section className="uz-panel">
-              <div className="uz-panel-header">
-                <span className="uz-panel-title">
-                  {selectedFilter
-                    ? `Selected Filter #${profile.filters.findIndex((f) => f.id === selectedFilter.id) + 1}`
-                    : "Filter Inspector"}
-                </span>
-                {selectedFilter && (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className={`uz-btn sm ${selectedFilter.enabled ? "active" : ""}`}
-                      onClick={() => updateFilterById(selectedFilter.id, { enabled: !selectedFilter.enabled })}
-                    >
-                      {selectedFilter.enabled ? "Active" : "Bypassed"}
-                    </button>
-                    <button
-                      type="button"
-                      className={`uz-btn sm ${auditionFilterId === selectedFilter.id ? "active" : ""}`}
-                      onClick={() =>
-                        setAuditionFilterId(auditionFilterId === selectedFilter.id ? null : selectedFilter.id)
-                      }
-                    >
-                      Solo
-                    </button>
-                    <button
-                      type="button"
-                      className="uz-btn sm danger"
-                      aria-label="Delete selected filter"
-                      onClick={() => deleteFilterById(selectedFilter.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {selectedFilter ? (
-                <>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <select
-                      className="uz-select"
-                      aria-label="Filter type"
-                      value={selectedFilter.kind}
-                      onChange={(e) =>
-                        updateFilterById(selectedFilter.id, { kind: e.target.value as FilterKind })
-                      }
-                    >
-                      <option value="peak">Bell / Peak</option>
-                      <option value="lowShelf">Low Shelf</option>
-                      <option value="highShelf">High Shelf</option>
-                      <option value="lowPass">Low Pass</option>
-                      <option value="highPass">High Pass</option>
-                      <option value="notch">Notch</option>
-                      <option value="bandPass">Band Pass</option>
-                      <option value="allPass">All Pass</option>
-                    </select>
-                    <select
-                      className="uz-select"
-                      aria-label="Filter channel"
-                      value={selectedFilter.channel}
-                      onChange={(e) =>
-                        updateFilterById(selectedFilter.id, { channel: e.target.value as ChannelMode })
-                      }
-                    >
-                      <option value="stereo">Stereo (L + R)</option>
-                      <option value="left">Left Channel Only</option>
-                      <option value="right">Right Channel Only</option>
-                    </select>
-                    {(selectedFilter.kind === "lowPass" || selectedFilter.kind === "highPass") && (
-                      <select
-                        className="uz-select"
-                        aria-label="Filter slope"
-                        value={selectedFilter.slopeDbPerOct || 12}
-                        onChange={(e) =>
-                          updateFilterById(selectedFilter.id, { slopeDbPerOct: Number(e.target.value) })
-                        }
-                      >
-                        <option value={12}>12 dB/oct</option>
-                        <option value={24}>24 dB/oct</option>
-                        <option value={36}>36 dB/oct</option>
-                        <option value={48}>48 dB/oct</option>
-                      </select>
-                    )}
-                  </div>
-
-                  <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                    {FILTER_DESCRIPTIONS[selectedFilter.kind]}
-                  </div>
-
-                  {/* Knobs + Unclamped Precise Numeric Inputs (Never silently clamps valid imported/entered values) */}
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, paddingTop: 4 }}>
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                      <RotaryKnob
-                        label="FREQ"
-                        value={selectedFilter.frequencyHz}
-                        min={20}
-                        max={20000}
-                        step={1}
-                        defaultValue={1000}
-                        precision={0}
-                        unit="Hz"
-                        onChange={(v) => updateFilterById(selectedFilter.id, { frequencyHz: v })}
-                      />
-                      <input
-                        type="number"
-                        aria-label="Exact filter frequency Hz"
-                        className="uz-input mono"
-                        style={{ width: "100%", height: 26, fontSize: 11, textAlign: "center" }}
-                        step={1}
-                        min={0.1}
-                        value={selectedFilter.frequencyHz}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            updateFilterById(selectedFilter.id, { frequencyHz: v }, true);
-                          }
-                        }}
-                      />
-                    </div>
-
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                      <RotaryKnob
-                        label="GAIN"
-                        value={selectedFilter.gainDb}
-                        min={-24}
-                        max={24}
-                        step={0.1}
-                        bipolar
-                        unit="dB"
-                        onChange={(v) => updateFilterById(selectedFilter.id, { gainDb: v })}
-                      />
-                      <input
-                        type="number"
-                        aria-label="Exact filter gain dB (unclamped)"
-                        className="uz-input mono"
-                        style={{ width: "100%", height: 26, fontSize: 11, textAlign: "center" }}
-                        step={0.1}
-                        value={selectedFilter.gainDb}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            updateFilterById(selectedFilter.id, { gainDb: v }, true);
-                          }
-                        }}
-                      />
-                    </div>
-
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                      <RotaryKnob
-                        label="Q FACTOR"
-                        value={selectedFilter.q}
-                        min={0.1}
-                        max={20}
-                        step={0.05}
-                        defaultValue={1.41}
-                        precision={2}
-                        onChange={(v) => updateFilterById(selectedFilter.id, { q: v })}
-                      />
-                      <input
-                        type="number"
-                        aria-label="Exact filter Q factor"
-                        className="uz-input mono"
-                        style={{ width: "100%", height: 26, fontSize: 11, textAlign: "center" }}
-                        step={0.05}
-                        min={0.01}
-                        value={selectedFilter.q}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            updateFilterById(selectedFilter.id, { q: v }, true);
-                          }
-                        }}
-                      />
-                    </div>
-
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-                      <RotaryKnob
-                        label="PREAMP"
-                        value={profile.dsp.preampDb}
-                        min={-24}
-                        max={12}
-                        bipolar
-                        unit="dB"
-                        accentColor="var(--accent-warm)"
-                        onChange={(v) =>
-                          updateProfile((p) => {
-                            p.dsp.preampDb = v;
-                            return p;
-                          }, true)
-                        }
-                      />
-                      <input
-                        type="number"
-                        aria-label="Exact preamp dB (unclamped)"
-                        className="uz-input mono"
-                        style={{ width: "100%", height: 26, fontSize: 11, textAlign: "center" }}
-                        step={0.1}
-                        value={profile.dsp.preampDb}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            updateProfile((p) => {
-                              p.dsp.preampDb = v;
-                              return p;
-                            }, true);
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div style={{ padding: 18, color: "var(--text-secondary)", textAlign: "center" }}>
-                  Choose a <strong>10-Band, 15-Band, or 30-Band</strong> layout above, double-click on the graph, or click <strong>Add Filter</strong>.
-                </div>
-              )}
-            </section>
-
-            {/* Parametric Filter Bank List */}
-            <section className="uz-panel">
-              <div className="uz-panel-header">
-                <span className="uz-panel-title">
-                  Active Filters ({profile.filters.length}) · {currentBankLayout}-Band Layout
-                </span>
-                <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>Click row to inspect</span>
-              </div>
-              <div style={{ maxHeight: 245, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
-                {profile.filters.map((f, i) => (
-                  <div
-                    key={f.id}
-                    onClick={() => setSelectedFilterId(f.id)}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "30px 76px 80px 76px 60px 54px 28px",
-                      alignItems: "center",
-                      gap: 6,
-                      padding: "5px 8px",
-                      borderRadius: 5,
-                      cursor: "pointer",
-                      background: selectedFilter?.id === f.id ? "var(--accent-dim)" : "var(--bg-well)",
-                      border: `1px solid ${selectedFilter?.id === f.id ? "var(--accent)" : "var(--border-subtle)"}`,
-                      opacity: f.enabled ? 1 : 0.48,
-                      fontSize: 11.5,
-                    }}
-                  >
-                    <span className="mono" style={{ color: "var(--text-muted)" }}>
-                      #{i + 1}
-                    </span>
-                    <span style={{ fontWeight: 600 }}>{f.kind}</span>
-                    <span className="mono">
-                      {f.frequencyHz >= 1000
-                        ? `${(f.frequencyHz / 1000).toFixed(2)}k`
-                        : `${Math.round(f.frequencyHz)} Hz`}
-                    </span>
-                    <span
-                      className="mono"
-                      style={{
-                        color:
-                          f.gainDb > 0
-                            ? "var(--accent-bright)"
-                            : f.gainDb < 0
-                              ? "var(--accent-warm)"
-                              : "var(--text-secondary)",
-                      }}
-                    >
-                      {f.gainDb >= 0 ? "+" : ""}
-                      {f.gainDb.toFixed(1)} dB
-                    </span>
-                    <span className="mono">Q {f.q.toFixed(2)}</span>
-                    <span style={{ fontSize: 10.5, textTransform: "uppercase", color: "var(--text-secondary)" }}>
-                      {f.channel === "stereo" ? "L+R" : f.channel}
-                    </span>
-                    <button
-                      type="button"
-                      className="uz-btn sm"
-                      style={{ height: 22, padding: 0 }}
-                      aria-label={`Delete filter ${i + 1}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteFilterById(f.id);
-                      }}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                ))}
-                {!profile.filters.length && (
-                  <div style={{ padding: 20, textAlign: "center", color: "var(--text-secondary)", fontSize: 12 }}>
-                    Flat filter bank (0 filters). Select 10-Band, 15-Band, or 30-Band above or double-click the graph.
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
-        </>
-      )}
+        </section>
+      </div>
 
       {/* Save Profile Dialog (Accessible + Explicit type="button" Cancel/Close — Audit #26 & #28) */}
       {saveDialogOpen && (
@@ -1588,7 +1583,7 @@ export const EqualizerView: React.FC = () => {
                 required
                 value={saveProfileName}
                 onChange={(e) => setSaveProfileName(e.target.value)}
-                placeholder="e.g. Edition XS — Warm Reference"
+                placeholder="e.g. Ananda Nano — Warm Reference"
               />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12.5 }}>
@@ -1610,11 +1605,7 @@ export const EqualizerView: React.FC = () => {
               Saves all {profile.filters.length} parametric filters, {currentBankLayout}-band layout, 10-band graphic sliders, 6 Basic tone controls, DSP rack settings, and clipping policy.
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
-                type="button"
-                className="uz-btn"
-                onClick={() => setSaveDialogOpen(false)}
-              >
+              <button type="button" className="uz-btn" onClick={() => setSaveDialogOpen(false)}>
                 Cancel
               </button>
               <button type="submit" className="uz-btn primary">
@@ -1657,18 +1648,10 @@ export const EqualizerView: React.FC = () => {
               loud playback on headphones and speakers. Lower your hardware volume before testing.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
-                type="button"
-                className="uz-btn"
-                onClick={() => setClippingConfirmOpen(false)}
-              >
+              <button type="button" className="uz-btn" onClick={() => setClippingConfirmOpen(false)}>
                 Cancel
               </button>
-              <button
-                type="button"
-                className="uz-btn danger"
-                onClick={confirmAllowClipping}
-              >
+              <button type="button" className="uz-btn danger" onClick={confirmAllowClipping}>
                 Allow Clipping (Disable Protection)
               </button>
             </div>
@@ -1700,17 +1683,17 @@ export const EqualizerView: React.FC = () => {
             </div>
             <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: "var(--text-secondary)" }}>
               Your current profile has{" "}
-              <strong>{underlyingAdvancedFilters.length} active tuned filter{underlyingAdvancedFilters.length > 1 ? "s" : ""}</strong>.
-              Switching to the clean {pendingBankSwitch}-band ISO bank replaces the current filter list
-              with {pendingBankSwitch} flat bands. Your previous tuning will be kept in Undo history and
-              a one-click <strong>Restore Previous Tuning</strong> button will remain available.
+              <strong>
+                {underlyingAdvancedFilters.length} active tuned filter
+                {underlyingAdvancedFilters.length > 1 ? "s" : ""}
+              </strong>
+              . Switching to the clean {pendingBankSwitch}-band ISO bank replaces the current filter
+              list with {pendingBankSwitch} flat bands. Your previous tuning will be kept in Undo
+              history and a one-click <strong>Restore Previous Tuning</strong> button will remain
+              available.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
-                type="button"
-                className="uz-btn"
-                onClick={() => setPendingBankSwitch(null)}
-              >
+              <button type="button" className="uz-btn" onClick={() => setPendingBankSwitch(null)}>
                 Cancel
               </button>
               <button

@@ -29,6 +29,7 @@ interface ParametricGraphProps {
   freqZoom: [number, number];
   smoothing: SmoothingMode;
   graphColor?: string;
+  height?: number;
   onSelectFilter: (id: string | null) => void;
   onUpdateFilter: (id: string, patch: Partial<EqFilter>, commitHistory?: boolean) => void;
   onAddFilterAt: (freqHz: number, gainDb: number, kind?: FilterKind) => void;
@@ -110,6 +111,7 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
   freqZoom,
   smoothing,
   graphColor,
+  height = 350,
   onSelectFilter,
   onUpdateFilter,
   onAddFilterAt,
@@ -183,12 +185,15 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
 
     const { plotW, plotH, freqToX, dbToY } = helpers(w, h);
     const css = getComputedStyle(document.documentElement);
-    const curveCol = graphColor || css.getPropertyValue("--graph-curve").trim() || "#5ea8ff";
-    const reqCol = css.getPropertyValue("--graph-requested").trim() || "rgba(245,180,70,0.65)";
+    const curveCol = graphColor || css.getPropertyValue("--graph-curve").trim() || "#f5b84c";
+    const reqCol = css.getPropertyValue("--graph-requested").trim() || "rgba(56,189,248,0.72)";
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    ctx.fillStyle = "#080a0f";
+    const bgGrad = ctx.createRadialGradient(w * 0.5, 0, w * 0.05, w * 0.5, h * 0.5, w * 0.75);
+    bgGrad.addColorStop(0, "#181512");
+    bgGrad.addColorStop(1, "#080707");
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     // Clip plot area
@@ -197,9 +202,9 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
     ctx.rect(PAD.left, PAD.top, plotW, plotH);
     ctx.clip();
 
-    // Frequency grid
+    // Frequency grid (warm amber hairline)
     const freqTicks = [20, 30, 50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 10000, 15000, 20000];
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = "rgba(245, 214, 162, 0.065)";
     ctx.lineWidth = 1;
     for (const f of freqTicks) {
       if (f < minFreq || f > maxFreq) continue;
@@ -214,7 +219,7 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
     const dbStep = gainRangeDb <= 6 ? 2 : gainRangeDb <= 12 ? 3 : gainRangeDb <= 18 ? 6 : 10;
     for (let db = -gainRangeDb; db <= gainRangeDb; db += dbStep) {
       const y = dbToY(db);
-      ctx.strokeStyle = db === 0 ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.06)";
+      ctx.strokeStyle = db === 0 ? "rgba(245, 214, 162, 0.24)" : "rgba(245, 214, 162, 0.06)";
       ctx.lineWidth = db === 0 ? 1.3 : 1;
       ctx.beginPath();
       ctx.moveTo(PAD.left, y);
@@ -222,7 +227,7 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
       ctx.stroke();
     }
 
-    // 1. Optional live FFT spectrum overlay
+    // 1. Optional live FFT spectrum overlay (soft luminous cyan/amber wash)
     if (showSpectrum && visualizer.available && visualizer.spectrumDbfs.length > 0) {
       const bins = visualizer.spectrumDbfs;
       ctx.beginPath();
@@ -237,7 +242,10 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
       ctx.lineTo(PAD.left + plotW, PAD.top + plotH);
       ctx.lineTo(PAD.left, PAD.top + plotH);
       ctx.closePath();
-      ctx.fillStyle = "rgba(96, 165, 250, 0.09)";
+      const specGrad = ctx.createLinearGradient(0, PAD.top + plotH * 0.18, 0, PAD.top + plotH);
+      specGrad.addColorStop(0, "rgba(56, 189, 248, 0.22)");
+      specGrad.addColorStop(1, "rgba(56, 189, 248, 0.02)");
+      ctx.fillStyle = specGrad;
       ctx.fill();
     }
 
@@ -326,7 +334,7 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
         ctx.restore();
       }
 
-      // Effective combined EQ fill + stroke
+      // Effective combined EQ fill + luminous stroke
       ctx.beginPath();
       effPts.forEach((pt, i) => {
         const x = freqToX(pt.frequencyHz);
@@ -334,18 +342,22 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle =
+      const strokeColor =
         analysis.analysis.headroom.predictedOverDb > 0.05 ? "#ef4444" : curveCol;
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2.7;
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = 8;
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
       ctx.lineTo(freqToX(effPts[effPts.length - 1].frequencyHz), dbToY(0));
       ctx.lineTo(freqToX(effPts[0].frequencyHz), dbToY(0));
       ctx.closePath();
       const grad = ctx.createLinearGradient(0, PAD.top, 0, PAD.top + plotH);
-      grad.addColorStop(0, "rgba(94, 168, 255, 0.24)");
-      grad.addColorStop(0.5, "rgba(94, 168, 255, 0.05)");
-      grad.addColorStop(1, "rgba(94, 168, 255, 0.16)");
+      grad.addColorStop(0, "rgba(245, 184, 76, 0.24)");
+      grad.addColorStop(0.5, "rgba(245, 184, 76, 0.04)");
+      grad.addColorStop(1, "rgba(245, 184, 76, 0.16)");
       ctx.fillStyle = grad;
       ctx.fill();
 
@@ -381,8 +393,8 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
       // Halo for selected/solo
       if (isSelected || isSolo) {
         ctx.beginPath();
-        ctx.arc(x, y, r + 5, 0, Math.PI * 2);
-        ctx.fillStyle = isSolo ? "rgba(245,158,11,0.28)" : "rgba(96,165,250,0.25)";
+        ctx.arc(x, y, r + 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = isSolo ? "rgba(245,158,11,0.34)" : "rgba(245,184,76,0.24)";
         ctx.fill();
       }
 
@@ -573,10 +585,11 @@ export const ParametricGraph: React.FC<ParametricGraphProps> = ({
       style={{
         position: "relative",
         width: "100%",
-        height: 330,
-        borderRadius: 6,
+        height,
+        borderRadius: 10,
         overflow: "hidden",
-        border: "1px solid var(--border-subtle)",
+        border: "1.5px solid var(--glass-border)",
+        boxShadow: "inset 0 4px 20px rgba(0, 0, 0, 0.8)",
       }}
       onMouseLeave={() => setHoverInfo(null)}
     >

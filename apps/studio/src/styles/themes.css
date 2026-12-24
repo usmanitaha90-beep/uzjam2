@@ -1,101 +1,193 @@
-/* UZjam 2.0 — Precision Studio Audio Workstation Design System
-   6 calibrated themes + customizable accent, meter & graph variables + 3 density scales */
+/* UZjam 2.0 — FabFilter × Analog Heritage × XENEON Command Cockpit Design System
+   6 calibrated hardware finishes: Champagne Silver Light (default), Obsidian Cockpit Dark,
+   Analog Heritage Rack, Cyber Telemetry, Minimal Studio, and OLED True Black. */
 
 :root,
-[data-theme="reference-studio"] {
-  --bg-chassis: #0a0c10;
-  --bg-rail: #0e1117;
-  --bg-panel: #131720;
-  --bg-panel-alt: #181d28;
-  --bg-well: #080a0e;
-  --bg-elevated: #1e2432;
-  --border-subtle: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --border-highlight: rgba(255, 255, 255, 0.11);
-  --text-primary: #eef2f8;
-  --text-secondary: #98a4b8;
-  --text-muted: #667389;
-  --accent: #3b82f6;
-  --accent-bright: #60a5fa;
+[data-theme="light-studio"] {
+  /* Champagne Silver / Brushed Anodized Aluminum (Light Default — Luxman / Braun / Topping feel) */
+  --bg-chassis: #e4dfd6;
+  --bg-chassis-pattern: repeating-linear-gradient(
+    180deg,
+    #e8e4dc 0px,
+    #e8e4dc 2px,
+    #e2ddd4 2px,
+    #e2ddd4 4px
+  );
+  --bg-rail: linear-gradient(180deg, #ded9cf 0%, #d4cec2 100%);
+  --bg-panel: linear-gradient(180deg, #f6f3ed 0%, #ece7de 100%);
+  --bg-panel-alt: #e6e0d6;
+  --bg-well: #dfd9ce;
+  --bg-elevated: #fbf9f5;
+  --bg-glass: radial-gradient(ellipse at 50% 0%, #1a1714 0%, #0a0908 82%);
+  --glass-border: #3c342b;
+  --glass-text: #f3efe9;
+  --border-subtle: rgba(54, 44, 34, 0.14);
+  --border-strong: rgba(54, 44, 34, 0.28);
+  --border-highlight: rgba(255, 255, 255, 0.85);
+  --text-primary: #1c1916;
+  --text-secondary: #51493f;
+  --text-muted: #6c6358;
+  --accent: #c86a15;
+  --accent-bright: #a6510a;
   --accent-ink: #ffffff;
-  --accent-dim: rgba(59, 130, 246, 0.16);
-  --accent-warm: #e5a138;
-  --graph-curve: #5ea8ff;
-  --graph-requested: rgba(245, 180, 70, 0.65);
-  --safe: #22c55e;
+  --accent-dim: rgba(200, 106, 21, 0.14);
+  --accent-glow: rgba(200, 106, 21, 0.28);
+  --accent-warm: #d97706;
+  --accent-cyan: #0284c7;
+  --graph-curve: #f5b342;
+  --graph-requested: rgba(245, 166, 56, 0.72);
+  --safe: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --knob-body: conic-gradient(from 210deg, #f8f5ef, #c8c1b4, #fdfcf9, #bdb6a8, #f8f5ef);
+  --knob-rim: #9b9284;
+  --knob-ptr: #c95212;
+  --pad-bg: linear-gradient(180deg, #fbf9f5 0%, #e4dfd5 100%);
+  --pad-active-bg: linear-gradient(180deg, #dd821e 0%, #a8550c 100%);
+  --ring-track: rgba(28, 25, 22, 0.12);
+  --panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0) 40%);
+  --shadow-panel: 0 4px 16px rgba(34, 26, 16, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="reference-studio"] {
+  /* Obsidian Command Cockpit (Dark Flagship — Matte Carbon + Warm Gold + Cyan Telemetry) */
+  --bg-chassis: #0a0b0e;
+  --bg-chassis-pattern: linear-gradient(180deg, #111216 0%, #090a0d 100%);
+  --bg-rail: linear-gradient(180deg, #121318 0%, #0b0c0f 100%);
+  --bg-panel: linear-gradient(180deg, #17181e 0%, #111217 100%);
+  --bg-panel-alt: #1c1e26;
+  --bg-well: #0c0d11;
+  --bg-elevated: #222530;
+  --bg-glass: radial-gradient(ellipse at 50% 0%, #171513 0%, #080809 82%);
+  --glass-border: rgba(245, 200, 130, 0.18);
+  --glass-text: #f3efe9;
+  --border-subtle: rgba(255, 232, 198, 0.09);
+  --border-strong: rgba(255, 232, 198, 0.19);
+  --border-highlight: rgba(255, 255, 255, 0.06);
+  --text-primary: #f3efe9;
+  --text-secondary: #a49e96;
+  --text-muted: #706b64;
+  --accent: #f5a638;
+  --accent-bright: #ffd07a;
+  --accent-ink: #ffffff;
+  --accent-dim: rgba(245, 166, 56, 0.16);
+  --accent-glow: rgba(245, 166, 56, 0.34);
+  --accent-warm: #e58336;
+  --accent-cyan: #38bdf8;
+  --graph-curve: #f5b84c;
+  --graph-requested: rgba(56, 189, 248, 0.72);
+  --safe: #34d399;
   --warn: #f59e0b;
-  --danger: #ef4444;
-  --knob-body: linear-gradient(145deg, #2a303f, #131720);
-  --panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 100%);
-  --shadow-panel: 0 2px 12px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --danger: #f87171;
+  --knob-body: radial-gradient(circle at 32% 28%, #4d4944 0%, #242220 60%, #121110 100%);
+  --knob-rim: #665b4e;
+  --knob-ptr: #ffd07a;
+  --pad-bg: linear-gradient(180deg, #212229 0%, #15161b 100%);
+  --pad-active-bg: linear-gradient(180deg, #c96d12 0%, #9a4d09 100%);
+  --ring-track: rgba(255, 255, 255, 0.09);
+  --panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0) 40%);
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 [data-theme="analog-heritage"] {
-  --bg-chassis: #100d0a;
-  --bg-rail: #16120e;
-  --bg-panel: #1c1712;
-  --bg-panel-alt: #241e18;
-  --bg-well: #0b0907;
-  --bg-elevated: #2c241c;
-  --border-subtle: rgba(235, 194, 132, 0.11);
-  --border-strong: rgba(235, 194, 132, 0.22);
-  --border-highlight: rgba(255, 219, 165, 0.14);
+  /* Analog Heritage Studio Rack (19" Brushed Gunmetal + Warm Amber & Copper) */
+  --bg-chassis: #12100e;
+  --bg-chassis-pattern: repeating-linear-gradient(
+    180deg,
+    #181512 0px,
+    #181512 2px,
+    #1b1714 2px,
+    #1b1714 4px
+  );
+  --bg-rail: linear-gradient(180deg, #151210 0%, #0e0c0a 100%);
+  --bg-panel: linear-gradient(180deg, #1f1a16 0%, #16120f 100%);
+  --bg-panel-alt: #26201a;
+  --bg-well: #0d0b09;
+  --bg-elevated: #30271f;
+  --bg-glass: radial-gradient(ellipse at 50% 0%, #1c1611 0%, #090706 82%);
+  --glass-border: #3d3124;
+  --glass-text: #f5ecdf;
+  --border-subtle: rgba(242, 206, 152, 0.13);
+  --border-strong: rgba(242, 206, 152, 0.26);
+  --border-highlight: rgba(255, 224, 178, 0.09);
   --text-primary: #f5ecdf;
   --text-secondary: #bca88f;
   --text-muted: #847059;
-  --accent: #e0952b;
-  --accent-bright: #f4bd60;
-  --accent-ink: #0a0806;
-  --accent-dim: rgba(224, 149, 43, 0.18);
+  --accent: #e59a2e;
+  --accent-bright: #ffd07a;
+  --accent-ink: #ffffff;
+  --accent-dim: rgba(229, 154, 46, 0.18);
+  --accent-glow: rgba(229, 154, 46, 0.36);
   --accent-warm: #d4713a;
-  --graph-curve: #f2b44f;
-  --graph-requested: rgba(224, 118, 72, 0.72);
-  --safe: #5bb974;
+  --accent-cyan: #7dd3fc;
+  --graph-curve: #f4ba54;
+  --graph-requested: rgba(224, 118, 72, 0.75);
+  --safe: #52d18a;
   --warn: #eab308;
-  --danger: #e2554a;
-  --knob-body: linear-gradient(145deg, #3c3227, #1c1610);
-  --panel-sheen: linear-gradient(180deg, rgba(255, 224, 178, 0.03) 0%, rgba(0, 0, 0, 0) 100%);
-  --shadow-panel: 0 2px 14px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 220, 170, 0.07);
+  --danger: #ef5350;
+  --knob-body: radial-gradient(circle at 32% 28%, #5b4f43 0%, #2a241e 58%, #14110e 100%);
+  --knob-rim: #705e4b;
+  --knob-ptr: #ffd07a;
+  --pad-bg: linear-gradient(180deg, #2d2620 0%, #1a1511 100%);
+  --pad-active-bg: linear-gradient(180deg, #c96d12 0%, #9a4d09 100%);
+  --ring-track: rgba(242, 206, 152, 0.11);
+  --panel-sheen: linear-gradient(180deg, rgba(255, 224, 178, 0.04) 0%, rgba(0, 0, 0, 0) 40%);
+  --shadow-panel: 0 8px 26px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 220, 170, 0.08);
 }
 
 [data-theme="cyber"] {
   --bg-chassis: #07080d;
-  --bg-rail: #0b0d16;
-  --bg-panel: #101321;
-  --bg-panel-alt: #161a2d;
+  --bg-chassis-pattern: linear-gradient(180deg, #0b0d17 0%, #06070c 100%);
+  --bg-rail: linear-gradient(180deg, #0c0f1b 0%, #07080f 100%);
+  --bg-panel: linear-gradient(180deg, #121628 0%, #0d101d 100%);
+  --bg-panel-alt: #181d33;
   --bg-well: #05060b;
-  --bg-elevated: #1c2238;
-  --border-subtle: rgba(0, 229, 255, 0.12);
-  --border-strong: rgba(0, 229, 255, 0.28);
-  --border-highlight: rgba(255, 42, 133, 0.22);
+  --bg-elevated: #1e2540;
+  --bg-glass: radial-gradient(ellipse at 50% 0%, #10162b 0%, #05060b 82%);
+  --glass-border: rgba(0, 229, 255, 0.28);
+  --glass-text: #edf7ff;
+  --border-subtle: rgba(0, 229, 255, 0.14);
+  --border-strong: rgba(0, 229, 255, 0.3);
+  --border-highlight: rgba(255, 42, 133, 0.18);
   --text-primary: #edf7ff;
   --text-secondary: #8ea9c9;
   --text-muted: #5a6f8f;
   --accent: #00e5ff;
   --accent-bright: #67f3ff;
   --accent-ink: #040810;
-  --accent-dim: rgba(0, 229, 255, 0.14);
+  --accent-dim: rgba(0, 229, 255, 0.15);
+  --accent-glow: rgba(0, 229, 255, 0.35);
   --accent-warm: #ff2a85;
+  --accent-cyan: #00e5ff;
   --graph-curve: #00e5ff;
-  --graph-requested: rgba(255, 42, 133, 0.75);
+  --graph-requested: rgba(255, 42, 133, 0.78);
   --safe: #10f5a0;
   --warn: #ffc400;
   --danger: #ff3864;
-  --knob-body: linear-gradient(145deg, #212844, #0d101c);
-  --panel-sheen: linear-gradient(180deg, rgba(0, 229, 255, 0.035) 0%, rgba(255, 42, 133, 0.01) 100%);
-  --shadow-panel: 0 2px 16px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(0, 229, 255, 0.1);
+  --knob-body: radial-gradient(circle at 32% 28%, #2a345a 0%, #14192d 60%, #090b14 100%);
+  --knob-rim: rgba(0, 229, 255, 0.45);
+  --knob-ptr: #67f3ff;
+  --pad-bg: linear-gradient(180deg, #192038 0%, #0f1324 100%);
+  --pad-active-bg: linear-gradient(180deg, #00c8e0 0%, #008ca3 100%);
+  --ring-track: rgba(0, 229, 255, 0.12);
+  --panel-sheen: linear-gradient(180deg, rgba(0, 229, 255, 0.05) 0%, rgba(255, 42, 133, 0.01) 45%);
+  --shadow-panel: 0 8px 26px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(0, 229, 255, 0.12);
 }
 
 [data-theme="minimal"] {
-  --bg-chassis: #0e0e0f;
+  --bg-chassis: #0e0e10;
+  --bg-chassis-pattern: linear-gradient(180deg, #121215 0%, #0c0c0e 100%);
   --bg-rail: #121214;
-  --bg-panel: #17171a;
-  --bg-panel-alt: #1e1e22;
-  --bg-well: #09090b;
-  --bg-elevated: #26262b;
+  --bg-panel: linear-gradient(180deg, #19191d 0%, #141417 100%);
+  --bg-panel-alt: #202025;
+  --bg-well: #0a0a0c;
+  --bg-elevated: #27272d;
+  --bg-glass: #09090b;
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-text: #f4f4f5;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-highlight: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --border-highlight: rgba(255, 255, 255, 0.07);
   --text-primary: #f4f4f5;
   --text-secondary: #a1a1aa;
   --text-muted: #71717a;
@@ -103,92 +195,82 @@
   --accent-bright: #ffffff;
   --accent-ink: #09090b;
   --accent-dim: rgba(255, 255, 255, 0.11);
+  --accent-glow: rgba(255, 255, 255, 0.2);
   --accent-warm: #d4d4d8;
-  --graph-curve: #e4e4e7;
+  --accent-cyan: #a1a1aa;
+  --graph-curve: #f4f4f5;
   --graph-requested: rgba(161, 161, 170, 0.65);
   --safe: #4ade80;
   --warn: #fbbf24;
   --danger: #f87171;
-  --knob-body: linear-gradient(145deg, #2c2c31, #17171a);
+  --knob-body: radial-gradient(circle at 32% 28%, #3a3a40 0%, #1d1d21 62%, #111113 100%);
+  --knob-rim: #52525b;
+  --knob-ptr: #ffffff;
+  --pad-bg: linear-gradient(180deg, #222227 0%, #17171b 100%);
+  --pad-active-bg: linear-gradient(180deg, #f4f4f5 0%, #d4d4d8 100%);
+  --ring-track: rgba(255, 255, 255, 0.09);
   --panel-sheen: none;
-  --shadow-panel: 0 1px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-[data-theme="light-studio"] {
-  --bg-chassis: #e8ecf2;
-  --bg-rail: #f1f4f8;
-  --bg-panel: #ffffff;
-  --bg-panel-alt: #f8fafc;
-  --bg-well: #eef2f7;
-  --bg-elevated: #ffffff;
-  --border-subtle: rgba(15, 23, 42, 0.12);
-  --border-strong: rgba(15, 23, 42, 0.24);
-  --border-highlight: rgba(255, 255, 255, 0.95);
-  --text-primary: #0f172a;
-  --text-secondary: #334155;
-  --text-muted: #475569;
-  --accent: #2563eb;
-  --accent-bright: #1d4ed8;
-  --accent-ink: #ffffff;
-  --accent-dim: rgba(37, 99, 235, 0.12);
-  --accent-warm: #b45309;
-  --graph-curve: #2563eb;
-  --graph-requested: rgba(180, 83, 9, 0.78);
-  --safe: #15803d;
-  --warn: #b45309;
-  --danger: #dc2626;
-  --knob-body: linear-gradient(145deg, #ffffff, #d8dee8);
-  --panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 100%);
-  --shadow-panel: 0 1px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-panel: 0 4px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 [data-theme="oled-black"] {
   --bg-chassis: #000000;
-  --bg-rail: #040406;
-  --bg-panel: #08090c;
-  --bg-panel-alt: #0e1015;
+  --bg-chassis-pattern: #000000;
+  --bg-rail: #030304;
+  --bg-panel: #08080a;
+  --bg-panel-alt: #0f1014;
   --bg-well: #000000;
-  --bg-elevated: #14171f;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --border-highlight: rgba(255, 255, 255, 0.1);
+  --bg-elevated: #16181f;
+  --bg-glass: #000000;
+  --glass-border: rgba(245, 166, 56, 0.24);
+  --glass-text: #f5f5f5;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-highlight: rgba(255, 255, 255, 0.06);
   --text-primary: #f5f7fa;
-  --text-secondary: #8c96a8;
-  --text-muted: #555e6e;
-  --accent: #3b82f6;
-  --accent-bright: #60a5fa;
+  --text-secondary: #98a0ad;
+  --text-muted: #5c6370;
+  --accent: #f5a638;
+  --accent-bright: #ffd07a;
   --accent-ink: #ffffff;
-  --accent-dim: rgba(59, 130, 246, 0.16);
-  --accent-warm: #e5a138;
-  --graph-curve: #60a5fa;
-  --graph-requested: rgba(229, 161, 56, 0.7);
-  --safe: #22c55e;
+  --accent-dim: rgba(245, 166, 56, 0.16);
+  --accent-glow: rgba(245, 166, 56, 0.34);
+  --accent-warm: #e58336;
+  --accent-cyan: #38bdf8;
+  --graph-curve: #f5b84c;
+  --graph-requested: rgba(56, 189, 248, 0.7);
+  --safe: #34d399;
   --warn: #f59e0b;
-  --danger: #ef4444;
-  --knob-body: linear-gradient(145deg, #1b1f29, #090b0f);
+  --danger: #f87171;
+  --knob-body: radial-gradient(circle at 32% 28%, #2a2c34 0%, #111216 62%, #050507 100%);
+  --knob-rim: #3b3e4a;
+  --knob-ptr: #ffd07a;
+  --pad-bg: linear-gradient(180deg, #14151a 0%, #090a0d 100%);
+  --pad-active-bg: linear-gradient(180deg, #c96d12 0%, #9a4d09 100%);
+  --ring-track: rgba(255, 255, 255, 0.1);
   --panel-sheen: none;
-  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* Density tokens */
 [data-density="compact"] {
-  --gap: 8px;
+  --gap: 9px;
   --pad: 10px;
-  --radius: 6px;
-  --btn-h: 28px;
-  --font-base: 12px;
+  --radius: 10px;
+  --btn-h: 30px;
+  --font-base: 12.5px;
 }
 [data-density="comfortable"] {
   --gap: 12px;
-  --pad: 14px;
-  --radius: 8px;
-  --btn-h: 32px;
+  --pad: 13px;
+  --radius: 13px;
+  --btn-h: 33px;
   --font-base: 13px;
 }
 [data-density="touch"] {
   --gap: 14px;
   --pad: 16px;
-  --radius: 10px;
+  --radius: 14px;
   --btn-h: 44px;
   --font-base: 14px;
 }
@@ -208,6 +290,7 @@ body,
   height: 100%;
   overflow: hidden;
   background: var(--bg-chassis);
+  background-image: var(--bg-chassis-pattern);
   color: var(--text-primary);
   font-family: "Segoe UI Variable", "Inter", system-ui, -apple-system, sans-serif;
   font-size: var(--font-base);
@@ -220,14 +303,22 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Main Workstation Shell */
+/* ============================================================================
+   MAIN HARDWARE WORKSTATION SHELL (Slim 68px Icon Rail + Optional Expand)
+   ============================================================================ */
 .uz-shell {
   display: grid;
-  grid-template-columns: 208px 1fr;
-  grid-template-rows: 48px 1fr 34px;
+  grid-template-columns: 72px 1fr;
+  grid-template-rows: 50px 1fr 34px;
   width: 100%;
   height: 100%;
   background: var(--bg-chassis);
+  background-image: var(--bg-chassis-pattern);
+  transition: grid-template-columns 160ms ease;
+}
+
+.uz-shell.rail-expanded {
+  grid-template-columns: 204px 1fr;
 }
 
 .uz-topbar {
@@ -239,35 +330,37 @@ body,
   padding: 0 14px;
   background: var(--bg-rail);
   border-bottom: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 var(--border-highlight);
 }
 
 .uz-brand {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.08em;
   font-size: 13px;
 }
 
 .uz-brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent), var(--accent-warm));
-  color: #080a0e;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, var(--accent), var(--accent-warm));
+  color: var(--accent-ink);
   display: grid;
   place-items: center;
   font-weight: 900;
   font-size: 11px;
   letter-spacing: 0.02em;
+  box-shadow: 0 2px 10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .uz-brand-sub {
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.14em;
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .uz-topbar-center {
@@ -282,56 +375,77 @@ body,
 .uz-topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
+/* Slim Hardware Icon Rail (with readable micro-labels, zero mystery meat) */
 .uz-rail {
   background: var(--bg-rail);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  padding: 10px 8px;
-  gap: 3px;
+  padding: 8px 6px;
+  gap: 4px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .uz-rail-section {
-  font-size: 10px;
+  font-size: 9.5px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--text-muted);
-  padding: 10px 10px 4px;
-  font-weight: 600;
+  padding: 8px 8px 3px;
+  font-weight: 700;
+}
+
+.uz-rail-divider {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--border-subtle);
 }
 
 .uz-nav-btn {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 9px;
+  justify-content: center;
+  gap: 3px;
   width: 100%;
-  height: var(--btn-h);
-  padding: 0 10px;
-  border-radius: 6px;
+  min-height: 46px;
+  padding: 5px 4px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 120ms, color 120ms, border-color 120ms;
+  transition: background 120ms, color 120ms, border-color 120ms, box-shadow 120ms;
+  text-align: center;
+}
+
+.uz-shell.rail-expanded .uz-nav-btn {
+  flex-direction: row;
+  justify-content: flex-start;
+  min-height: 34px;
+  padding: 0 10px;
+  gap: 9px;
+  font-size: 12.5px;
   text-align: left;
 }
 
 .uz-nav-btn:hover {
-  background: var(--bg-panel-alt);
+  background: var(--accent-dim);
   color: var(--text-primary);
 }
 
 .uz-nav-btn.active {
   background: var(--accent-dim);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--text-primary);
-  font-weight: 600;
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent-bright);
+  font-weight: 700;
+  box-shadow: 0 0 12px var(--accent-glow), inset 0 1px 0 var(--border-highlight);
 }
 
 .uz-nav-btn .kbd {
@@ -345,7 +459,7 @@ body,
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--pad);
-  background: var(--bg-chassis);
+  background: transparent;
 }
 
 .uz-statusbar {
@@ -358,7 +472,7 @@ body,
   border-top: 1px solid var(--border-subtle);
   font-size: 11px;
   color: var(--text-secondary);
-  gap: 16px;
+  gap: 14px;
 }
 
 .uz-status-group {
@@ -368,10 +482,40 @@ body,
   min-width: 0;
 }
 
-/* Panels & Hardware Modules */
+/* XENEON-Style Clickable Deck Dots */
+.uz-deck-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.uz-deck-dot {
+  width: 8px;
+  height: 7px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  background: var(--border-strong);
+  cursor: pointer;
+  transition: width 160ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.uz-deck-dot:hover {
+  background: var(--text-secondary);
+}
+
+.uz-deck-dot.active {
+  width: 24px;
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+/* ============================================================================
+   MODULAR COCKPIT TILES, RECESSED OLED GLASS & TACTILE PADS
+   ============================================================================ */
 .uz-panel {
   background: var(--bg-panel);
-  background-image: var(--panel-sheen);
+  background-image: var(--panel-sheen), var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   box-shadow: var(--shadow-panel);
@@ -391,7 +535,7 @@ body,
 
 .uz-panel-title {
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-secondary);
@@ -400,35 +544,137 @@ body,
   gap: 6px;
 }
 
+/* Recessed Hardware Well */
 .uz-well {
   background: var(--bg-well);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: 9px;
   padding: 8px 10px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
-/* Buttons & Hardware Switches */
+/* Recessed Obsidian OLED Instrument Display (stays crisp obsidian even in Champagne Light!) */
+.uz-glass-frame {
+  background: var(--bg-glass);
+  border: 1.5px solid var(--glass-border);
+  border-radius: 12px;
+  color: var(--glass-text);
+  box-shadow: inset 0 4px 20px rgba(0, 0, 0, 0.85), 0 1px 0 var(--border-highlight);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.uz-glass-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(245, 214, 162, 0.12);
+  font-size: 11.5px;
+  color: #e8e0d5;
+}
+
+/* Warm Ambient Album-Art Cover Tile */
+.uz-album-cover {
+  width: 68px;
+  height: 68px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  background:
+    radial-gradient(circle at 28% 28%, rgba(245, 166, 56, 0.92) 0%, rgba(245, 166, 56, 0) 56%),
+    radial-gradient(circle at 78% 76%, rgba(56, 189, 248, 0.78) 0%, rgba(56, 189, 248, 0) 58%),
+    linear-gradient(135deg, #2a1d13 0%, #101724 100%);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  padding: 6px;
+  color: #fde68a;
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+/* XENEON Tactile 1-Tap Macro / Preset Touch Pads */
+.uz-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.uz-macro-pad {
+  background: var(--pad-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 9px 10px;
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 var(--border-highlight), 0 3px 8px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 54px;
+  text-align: left;
+  transition: transform 90ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.uz-macro-pad:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.uz-macro-pad:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.uz-macro-pad.active {
+  background: var(--pad-active-bg);
+  border-color: var(--accent-bright);
+  color: var(--accent-ink);
+  box-shadow: 0 0 14px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.uz-macro-pad.safe-on {
+  border-color: var(--safe);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--safe) 28%, transparent), inset 0 1px 0 var(--border-highlight);
+}
+
+.uz-macro-pad.danger-on {
+  border-color: var(--danger);
+  color: var(--danger);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--danger) 28%, transparent);
+}
+
+/* ============================================================================
+   BUTTONS, ROCKERS, SEGMENTED CONTROLS & INPUTS
+   ============================================================================ */
 .uz-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   height: var(--btn-h);
-  padding: 0 11px;
-  border-radius: 6px;
+  padding: 0 12px;
+  border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background: var(--bg-panel-alt);
+  background: var(--pad-bg);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 110ms, border-color 110ms, transform 80ms;
+  box-shadow: inset 0 1px 0 var(--border-highlight), 0 2px 5px rgba(0, 0, 0, 0.12);
+  transition: background 110ms, border-color 110ms, box-shadow 110ms, transform 80ms;
 }
 
 .uz-btn:hover:not(:disabled) {
-  background: var(--bg-elevated);
   border-color: var(--accent);
+  box-shadow: inset 0 1px 0 var(--border-highlight), 0 0 10px var(--accent-dim);
 }
 
 .uz-btn:active:not(:disabled) {
@@ -441,22 +687,25 @@ body,
 }
 
 .uz-btn.primary {
-  background: var(--accent);
+  background: var(--pad-active-bg);
   border-color: var(--accent-bright);
-  color: var(--accent-ink, #ffffff);
+  color: var(--accent-ink);
+  box-shadow: 0 0 12px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+.uz-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 .uz-btn:focus-visible,
 .uz-nav-btn:focus-visible,
+.uz-macro-pad:focus-visible,
+.uz-deck-dot:focus-visible,
 .uz-seg button:focus-visible,
 .uz-input:focus-visible,
 .uz-select:focus-visible {
-  outline: 2px solid var(--accent-bright);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-.uz-btn.primary:hover:not(:disabled) {
-  background: var(--accent-bright);
 }
 
 .uz-btn.danger {
@@ -465,7 +714,7 @@ body,
 }
 
 .uz-btn.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
 .uz-btn.active {
@@ -491,12 +740,12 @@ body,
 
 .uz-led.on {
   background: var(--safe);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--safe) 70%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--safe) 75%, transparent);
 }
 
 .uz-led.warn {
   background: var(--warn);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--warn) 70%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--warn) 75%, transparent);
 }
 
 .uz-led.danger {
@@ -506,7 +755,7 @@ body,
 
 .uz-led.accent {
   background: var(--accent);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 75%, transparent);
+  box-shadow: 0 0 8px var(--accent-glow);
 }
 
 /* Segmented Control */
@@ -514,7 +763,7 @@ body,
   display: inline-flex;
   background: var(--bg-well);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 2px;
   gap: 2px;
 }
@@ -526,14 +775,22 @@ body,
   font-size: 11.5px;
   font-weight: 600;
   padding: 4px 10px;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background 110ms, color 110ms;
+}
+
+.uz-seg button:hover:not(.active) {
+  color: var(--text-primary);
+  background: var(--accent-dim);
 }
 
 .uz-seg button.active {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: var(--pad-active-bg);
+  color: var(--accent-ink);
+  font-weight: 700;
+  box-shadow: 0 1px 6px var(--accent-glow);
 }
 
 /* Inputs & Selects */
@@ -541,7 +798,7 @@ body,
 .uz-select {
   background: var(--bg-well);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--text-primary);
   padding: 5px 9px;
   font-size: 12px;
@@ -559,7 +816,32 @@ body,
   cursor: pointer;
 }
 
-/* Grids */
+/* Grids (3-col legacy + 12-col Cockpit Grid) */
+.uz-grid-12 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gap);
+}
+
+.uz-col-4 {
+  grid-column: span 4;
+}
+.uz-col-5 {
+  grid-column: span 5;
+}
+.uz-col-6 {
+  grid-column: span 6;
+}
+.uz-col-7 {
+  grid-column: span 7;
+}
+.uz-col-8 {
+  grid-column: span 8;
+}
+.uz-col-12 {
+  grid-column: span 12;
+}
+
 .uz-grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -585,8 +867,8 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 7px;
-  border-radius: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -598,42 +880,44 @@ body,
 
 .uz-badge.safe {
   color: var(--safe);
-  border-color: color-mix(in srgb, var(--safe) 40%, transparent);
+  border-color: color-mix(in srgb, var(--safe) 42%, transparent);
 }
 
 .uz-badge.warn {
   color: var(--warn);
-  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
 }
 
 .uz-badge.danger {
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
 }
 
 .uz-badge.accent {
   color: var(--accent-bright);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  background: var(--accent-dim);
 }
 
-/* Rotary Knob */
+/* Weighted Rotary Knob */
 .uz-knob-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  min-width: 64px;
+  min-width: 66px;
 }
 
 .uz-knob-svg {
   cursor: ns-resize;
   touch-action: none;
   display: block;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.25));
 }
 
 .uz-knob-label {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-secondary);
@@ -641,7 +925,8 @@ body,
 }
 
 .uz-knob-val {
-  font-size: 11px;
+  font-size: 11.5px;
+  font-weight: 700;
   color: var(--text-primary);
   font-family: "Cascadia Mono", Consolas, monospace;
   font-variant-numeric: tabular-nums;
@@ -663,13 +948,13 @@ body,
   padding: 8px 4px;
   background: var(--bg-well);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .uz-fader-track {
   position: relative;
   width: 28px;
-  height: 156px;
+  height: 150px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -680,7 +965,7 @@ body,
 .uz-fader-rail {
   width: 4px;
   height: 100%;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-strong);
   border-radius: 2px;
   position: relative;
 }
@@ -691,6 +976,7 @@ body,
   width: 100%;
   background: var(--accent);
   border-radius: 2px;
+  box-shadow: 0 0 8px var(--accent-glow);
 }
 
 .uz-fader-thumb {
@@ -700,9 +986,9 @@ body,
   width: 24px;
   height: 12px;
   border-radius: 3px;
-  background: var(--knob-body);
+  background: var(--pad-bg);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.45);
 }
 
 .uz-fader-thumb::after {
@@ -713,7 +999,7 @@ body,
   top: 50%;
   height: 2px;
   transform: translateY(-50%);
-  background: var(--accent-bright);
+  background: var(--accent);
   border-radius: 1px;
 }
 
@@ -724,8 +1010,8 @@ body,
   min-width: 190px;
   background: var(--bg-panel-alt);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
   padding: 5px;
   display: flex;
   flex-direction: column;
@@ -737,8 +1023,8 @@ body,
   background: transparent;
   color: var(--text-primary);
   text-align: left;
-  padding: 6px 10px;
-  border-radius: 5px;
+  padding: 7px 10px;
+  border-radius: 6px;
   font-size: 12px;
   cursor: pointer;
   display: flex;
@@ -754,7 +1040,8 @@ body,
   position: fixed;
   inset: 0;
   z-index: 1500;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(8, 7, 6, 0.72);
+  backdrop-filter: blur(4px);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -766,9 +1053,9 @@ body,
   overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 20px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -780,6 +1067,7 @@ body,
   height: 100vh;
   overflow: hidden;
   background: var(--bg-chassis);
+  background-image: var(--bg-chassis-pattern);
   color: var(--text-primary);
   display: flex;
   flex-direction: column;
@@ -794,7 +1082,7 @@ body,
   z-index: 9999;
 }
 
-/* Custom sleek scrollbars */
+/* Sleek Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -810,7 +1098,18 @@ body,
   background: var(--text-muted);
 }
 
-@media (max-width: 1220px) {
+@media (max-width: 1180px) {
+  .uz-grid-12 {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .uz-col-4,
+  .uz-col-5,
+  .uz-col-6,
+  .uz-col-7,
+  .uz-col-8,
+  .uz-col-12 {
+    grid-column: span 6;
+  }
   .uz-grid-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

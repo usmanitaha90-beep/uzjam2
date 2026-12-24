@@ -637,20 +637,20 @@ export const BASIC_TONE_CONTROLS = [
 ] as const;
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
-  { id: "master-output", title: "Output Device & Master Volume", visible: true, span: 1 },
-  { id: "eq-status", title: "Equalizer & DSP Status", visible: true, span: 1 },
-  { id: "headphone-preset", title: "Active Headphone & Quick Presets", visible: true, span: 1 },
-  { id: "channel-meters", title: "L/R Studio Channel Meters & Peak", visible: true, span: 1 },
-  { id: "live-spectrum", title: "Real-Time Frequency Spectrum", visible: true, span: 2 },
-  { id: "headroom-clip", title: "Headroom, Clipping & Format", visible: true, span: 1 },
-  { id: "now-playing", title: "Audio Source & Active Sessions", visible: true, span: 1 },
-  { id: "system-perf", title: "Latency, Input & Resource Telemetry", visible: true, span: 1 },
+  { id: "live-spectrum", title: "Live Mastering EQ & FFT Spectrum", visible: true, span: 2 },
+  { id: "channel-meters", title: "Dual Backlit Analog VU Meters", visible: true, span: 1 },
+  { id: "now-playing", title: "Now Playing, Output & Sessions", visible: true, span: 1 },
+  { id: "headroom-clip", title: "Radial Audio Telemetry & Headroom", visible: true, span: 1 },
+  { id: "headphone-preset", title: "Preset & DSP Macro Touch Pads", visible: true, span: 1 },
+  { id: "master-output", title: "Standalone Output & Volume Knob", visible: false, span: 1 },
+  { id: "eq-status", title: "Standalone EQ & DSP Chain Status", visible: false, span: 1 },
+  { id: "system-perf", title: "Standalone Input, Latency & Resources", visible: false, span: 1 },
 ];
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
   theme: "light-studio",
   customAccent: "",
-  meterStyle: "studio-blue",
+  meterStyle: "amber-warm",
   graphColor: "",
   density: "comfortable",
   uiScale: 1,

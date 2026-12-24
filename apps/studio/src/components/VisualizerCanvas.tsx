@@ -170,23 +170,30 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
 
     let rafId = 0;
     let lastDraw = 0;
+    let paintCurrentFrame: ((now: number, force?: boolean) => void) | null = null;
 
     const resize = () => {
       const parent = canvas.parentElement;
       if (!parent) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(120, Math.floor(parent.clientWidth));
+      const rect = parent.getBoundingClientRect();
+      const w = Math.max(120, Math.floor(rect.width || parent.clientWidth));
       const h = Math.max(80, Math.floor(height));
-      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
-        canvas.style.width = `${w}px`;
-        canvas.style.height = `${h}px`;
+      const targetW = Math.floor(w * dpr);
+      const targetH = Math.floor(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        lastDraw = 0;
+        if (paintCurrentFrame) {
+          paintCurrentFrame(performance.now(), true);
+        }
       }
     };
     resize();
     const ro = new ResizeObserver(resize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
+    window.addEventListener("resize", resize);
 
     const drawBackground = (w: number, h: number, bg: VisualizerConfig["background"]) => {
       if (bg === "matte-black") {
@@ -239,94 +246,147 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
       ctx.roundRect(x, y, w, h, 8);
       ctx.clip();
 
-      // Backlit glass face
+      // Backlit glass face (warm glowing incandescent amber parchment for classic analog VU)
       if (style === "vintage") {
-        const grad = ctx.createRadialGradient(x + w * 0.5, y + h * 0.2, w * 0.05, x + w * 0.5, y + h * 0.6, w * 0.75);
-        grad.addColorStop(0, palette.primary === "#f2a93b" ? "#3b270e" : "#0b284d");
-        grad.addColorStop(1, "#060912");
+        const grad = ctx.createRadialGradient(
+          x + w * 0.5,
+          y + h * 0.92,
+          w * 0.06,
+          x + w * 0.5,
+          y + h * 0.5,
+          w * 0.78,
+        );
+        grad.addColorStop(0, palette.primary === "#f2a93b" ? "#5a3912" : "#123862");
+        grad.addColorStop(0.6, palette.primary === "#f2a93b" ? "#26180a" : "#091c34");
+        grad.addColorStop(1, "#080605");
         ctx.fillStyle = grad;
       } else if (style === "classic") {
-        const grad = ctx.createLinearGradient(x, y, x, y + h);
-        grad.addColorStop(0, "#f3e3be");
-        grad.addColorStop(1, "#d9be86");
+        const grad = ctx.createRadialGradient(
+          x + w * 0.5,
+          y + h * 0.96,
+          w * 0.08,
+          x + w * 0.5,
+          y + h * 0.48,
+          w * 0.85,
+        );
+        grad.addColorStop(0, "#fce5ae");
+        grad.addColorStop(0.52, "#e4b45c");
+        grad.addColorStop(1, "#9b6a24");
         ctx.fillStyle = grad;
       } else {
         const grad = ctx.createLinearGradient(x, y, x, y + h);
-        grad.addColorStop(0, "#171c26");
-        grad.addColorStop(1, "#0d1017");
+        grad.addColorStop(0, "#1a1714");
+        grad.addColorStop(1, "#0b0908");
         ctx.fillStyle = grad;
       }
       ctx.fillRect(x, y, w, h);
 
-      // Meter bezel inner shadow
-      ctx.strokeStyle = style === "classic" ? "rgba(40,25,10,0.35)" : "rgba(255,255,255,0.14)";
-      ctx.lineWidth = 2;
+      // Subtle top glass reflection sheen & deep recessed bezel
+      if (style === "classic") {
+        const glassSheen = ctx.createLinearGradient(x, y, x, y + h * 0.35);
+        glassSheen.addColorStop(0, "rgba(255,250,235,0.22)");
+        glassSheen.addColorStop(1, "rgba(255,250,235,0)");
+        ctx.fillStyle = glassSheen;
+        ctx.fillRect(x, y, w, h * 0.35);
+      }
+
+      ctx.strokeStyle = style === "classic" ? "rgba(38,22,8,0.58)" : "rgba(255,224,178,0.16)";
+      ctx.lineWidth = 2.5;
       ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
 
+      const isTight = h < 135 || w < 195;
+      const topPad = isTight ? 20 : 26;
+      const botPad = isTight ? 5 : 8;
+      const availH = Math.max(44, h - topPad - botPad);
       const pivotX = x + w * 0.5;
-      const pivotY = y + h * 1.12;
-      const radius = Math.min(w * 0.45, h * 0.92);
-      const minAng = -Math.PI * 0.74;
-      const maxAng = -Math.PI * 0.26;
-      const vuMarks = [-20, -10, -7, -5, -3, -1, 0, 1, 2, 3];
+      // Wide, authentic Simpson/McIntosh 97° sweep; radius fits BOTH width and height cleanly
+      const minAng = -Math.PI * 0.77;
+      const maxAng = -Math.PI * 0.23;
+      const radius = Math.min(w * 0.58, availH * 0.96);
+      const arcTopY = y + topPad + (availH - radius * 0.94) * 0.5;
+      const pivotY = arcTopY + radius * 0.94;
+      const vuMarks = isTight ? [-20, -10, -5, 0, 3] : [-20, -10, -7, -5, -3, 0, 3];
 
+      // Authentic IEC 60268-17 quasi-voltage VU ballistics scale so -7..+3 has generous spacing
       const mapVuToAngle = (val: number) => {
         const clamped = clamp(val, -24, 3.5);
-        const t = (clamped - -24) / (3.5 - -24);
+        const linDb = (clamped - -24) / (3.5 - -24);
+        const vMin = Math.pow(10, -24 / 20);
+        const vMax = Math.pow(10, 3.5 / 20);
+        const linVolt = (Math.pow(10, clamped / 20) - vMin) / (vMax - vMin);
+        const t = clamp(linDb * 0.45 + linVolt * 0.55, 0, 1);
         return minAng + t * (maxAng - minAng);
       };
 
-      // Scale arc (normal & red zone)
+      // Scale arc (normal & red overload zone)
       const zeroAng = mapVuToAngle(0);
       ctx.lineWidth = style === "vintage" ? 3 : 2.2;
       ctx.strokeStyle = style === "classic" ? "#2d2011" : style === "vintage" ? "#7dd3fc" : "#94a3b8";
       ctx.beginPath();
-      ctx.arc(pivotX, pivotY, radius * 0.88, minAng, zeroAng);
+      ctx.arc(pivotX, pivotY, radius * 0.89, minAng, zeroAng);
       ctx.stroke();
 
-      ctx.strokeStyle = "#e11d48";
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "#b91c1c";
+      ctx.lineWidth = isTight ? 2.8 : 3.5;
       ctx.beginPath();
-      ctx.arc(pivotX, pivotY, radius * 0.88, zeroAng, maxAng);
+      ctx.arc(pivotX, pivotY, radius * 0.89, zeroAng, maxAng);
       ctx.stroke();
 
-      // Tick marks & numeric labels
-      ctx.font = `700 ${Math.max(9, Math.min(12, Math.floor(h * 0.075)))}px Consolas, monospace`;
+      // Tick marks & cleanly spaced numeric labels (zero crowding or text overlap)
+      const tickFontPx = isTight ? 8.5 : Math.max(9.5, Math.min(11.5, Math.floor(radius * 0.095)));
+      ctx.font = `700 ${tickFontPx}px Consolas, monospace`;
       ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
       for (const mark of vuMarks) {
         const ang = mapVuToAngle(mark);
         const cos = Math.cos(ang);
         const sin = Math.sin(ang);
         const rIn = radius * 0.82;
-        const rOut = radius * 0.92;
-        ctx.strokeStyle = mark > 0 ? "#e11d48" : style === "classic" ? "#3b2a16" : "#cbd5e1";
+        const rOut = radius * 0.93;
+        ctx.strokeStyle = mark > 0 ? "#b91c1c" : style === "classic" ? "#3b2a16" : "#cbd5e1";
         ctx.lineWidth = mark === 0 ? 2 : 1.2;
         ctx.beginPath();
         ctx.moveTo(pivotX + cos * rIn, pivotY + sin * rIn);
         ctx.lineTo(pivotX + cos * rOut, pivotY + sin * rOut);
         ctx.stroke();
 
-        const rTxt = radius * 0.72;
-        ctx.fillStyle = mark > 0 ? "#e11d48" : style === "classic" ? "#2e2012" : "#e2e8f0";
+        const rTxt = radius * (isTight ? 0.67 : 0.70);
+        ctx.fillStyle = mark > 0 ? "#b91c1c" : style === "classic" ? "#2e2012" : "#e2e8f0";
         ctx.fillText(mark > 0 ? `+${mark}` : `${mark}`, pivotX + cos * rTxt, pivotY + sin * rTxt);
       }
 
-      // Label & VU badge
-      ctx.fillStyle = style === "classic" ? "#4b3621" : palette.primary;
-      ctx.font = `800 ${Math.max(10, Math.floor(h * 0.09))}px "Segoe UI", sans-serif`;
-      ctx.fillText(label, x + w * 0.5, y + h * 0.56);
-      ctx.fillStyle = style === "classic" ? "#6b5034" : "rgba(255,255,255,0.55)";
-      ctx.font = `600 ${Math.max(9, Math.floor(h * 0.065))}px Consolas, monospace`;
-      ctx.fillText(
-        `VU  ${peakDb > -90 ? peakDb.toFixed(1) : "−∞"} dBFS`,
-        x + w * 0.5,
-        y + h * 0.7,
-      );
+      // Top-left channel label + top-right digital peak readout (beside LED) — mathematically disjoint from arc
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = style === "classic" ? "#3b2712" : palette.primary;
+      ctx.font = `800 ${isTight ? 9.5 : 10.5}px "Segoe UI", sans-serif`;
+      ctx.fillText(isTight ? (label.startsWith("L") ? "VU · L" : "VU · R") : label, x + 8, y + 6);
+
+      if (!isTight) {
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillStyle = style === "classic" ? "#4e361c" : "rgba(255,255,255,0.68)";
+        ctx.font = `700 9.5px Consolas, monospace`;
+        ctx.fillText(
+          `${peakDb > -90 ? peakDb.toFixed(1) : "−∞"} dB`,
+          x + w - 26,
+          y + 6.5,
+        );
+
+        // Classic subtle embossed "VU" stamp centered safely in the open belly between ticks and pivot
+        if (radius >= 88) {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = style === "classic" ? "rgba(62,40,18,0.45)" : "rgba(255,255,255,0.34)";
+          ctx.font = `800 ${Math.max(10, Math.min(13, Math.floor(radius * 0.11)))}px "Segoe UI", sans-serif`;
+          ctx.fillText("VU", pivotX, pivotY - radius * 0.34);
+        }
+      }
 
       // Peak LED indicator
       const isOver = peakDb > -1.0;
       ctx.beginPath();
-      ctx.arc(x + w - 16, y + 16, 4.5, 0, Math.PI * 2);
+      ctx.arc(x + w - 13, y + 12, isTight ? 3.8 : 4.2, 0, Math.PI * 2);
       ctx.fillStyle = isOver ? "#ef4444" : "rgba(120,30,30,0.35)";
       ctx.fill();
       if (isOver) {
@@ -355,22 +415,22 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
       ctx.lineTo(tipX, tipY);
       ctx.stroke();
 
-      // Pivot cap
+      // Pivot cap (scales proportionally with meter radius)
+      const capR = Math.max(8, Math.min(14, radius * 0.12));
       ctx.fillStyle = "#181a20";
       ctx.beginPath();
-      ctx.arc(pivotX, pivotY - 4, 14, 0, Math.PI * 2);
+      ctx.arc(pivotX, pivotY, capR, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
     };
 
-    const renderFrame = (now: number) => {
-      rafId = requestAnimationFrame(renderFrame);
-      if (document.hidden) return; // Zero CPU rendering when minimized/hidden
+    const drawFrame = (now: number, force = false) => {
+      if (document.hidden && !force) return; // Zero CPU rendering when minimized/hidden
 
       const cfg = configRef.current;
       const minInterval = 1000 / (cfg.refreshRate || 60);
-      if (now - lastDraw < minInterval - 1) return;
+      if (!force && now - lastDraw < minInterval - 1) return;
       const dt = Math.min(0.1, Math.max(0.008, (now - lastDraw) / 1000));
       lastDraw = now;
 
@@ -449,13 +509,21 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
       drawBackground(w, h, cfg.background);
 
       if (mode === "classic-vu" || mode === "dual-mono-vu" || mode === "vintage-amp") {
-        const pad = compact ? 6 : 12;
-        const gap = compact ? 8 : 14;
-        const mw = (w - pad * 2 - gap) / 2;
-        const mh = h - pad * 2;
+        const pad = compact ? 6 : 10;
+        const gap = compact ? 8 : 10;
         const style = mode === "classic-vu" ? "classic" : mode === "vintage-amp" ? "vintage" : "dual";
-        drawAnalogMeterFace(pad, pad, mw, mh, st.vuNeedle[0], st.peakSmooth[0], "LEFT CH", style, palette);
-        drawAnalogMeterFace(pad + mw + gap, pad, mw, mh, st.vuNeedle[1], st.peakSmooth[1], "RIGHT CH", style, palette);
+        // Auto-stack L/R vertically when the container is narrow/square so every VU keeps a lush wide studio aspect ratio
+        if (w < h * 1.35) {
+          const mw = w - pad * 2;
+          const mh = (h - pad * 2 - gap) / 2;
+          drawAnalogMeterFace(pad, pad, mw, mh, st.vuNeedle[0], st.peakSmooth[0], "LEFT CH", style, palette);
+          drawAnalogMeterFace(pad, pad + mh + gap, mw, mh, st.vuNeedle[1], st.peakSmooth[1], "RIGHT CH", style, palette);
+        } else {
+          const mw = (w - pad * 2 - gap) / 2;
+          const mh = h - pad * 2;
+          drawAnalogMeterFace(pad, pad, mw, mh, st.vuNeedle[0], st.peakSmooth[0], "LEFT CH", style, palette);
+          drawAnalogMeterFace(pad + mw + gap, pad, mw, mh, st.vuNeedle[1], st.peakSmooth[1], "RIGHT CH", style, palette);
+        }
       } else if (mode === "digital-peak") {
         const pad = 16;
         const barH = Math.max(24, (h - pad * 2 - 34) / 2);
@@ -821,10 +889,19 @@ export const VisualizerCanvas: React.FC<VisualizerCanvasProps> = ({
       ctx.restore();
     };
 
+    paintCurrentFrame = drawFrame;
+    drawFrame(performance.now(), true);
+
+    const renderFrame = (now: number) => {
+      rafId = requestAnimationFrame(renderFrame);
+      drawFrame(now, false);
+    };
+
     rafId = requestAnimationFrame(renderFrame);
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      window.removeEventListener("resize", resize);
     };
   }, [height, compact]);
 

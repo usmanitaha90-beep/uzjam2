@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Activity,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Cpu,
   Eye,
@@ -22,6 +23,8 @@ import {
   VolumeX,
 } from "lucide-react";
 import { bridge } from "../api/bridge";
+import { ParametricGraph } from "../components/ParametricGraph";
+import { RadialGauge } from "../components/RadialGauge";
 import { RotaryKnob } from "../components/RotaryKnob";
 import { VisualizerCanvas } from "../components/VisualizerCanvas";
 import { useUzjam } from "../state/useUzjamStore";
@@ -31,6 +34,7 @@ export const DashboardView: React.FC = () => {
   const {
     isDesktop,
     profile,
+    updateProfile,
     analysis,
     presets,
     headphones,
@@ -47,6 +51,8 @@ export const DashboardView: React.FC = () => {
     switchDefaultOutput,
     sessions,
     mediaInfo,
+    localLibrary,
+    browserPlayback,
     resources,
     visualizer,
     chainTelemetry,
@@ -55,17 +61,31 @@ export const DashboardView: React.FC = () => {
     toggleLocalPlayPause,
     selectPreset,
     toggleDspBypass,
+    abSlot,
+    switchAbSlot,
+    auditionFilterId,
+    setAuditionFilterId,
     setNav,
     notify,
   } = useUzjam();
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [newLayoutName, setNewLayoutName] = useState("");
-  const [dashMeterView, setDashMeterView] = useState<"pro-spectrum" | "classic-vu">("pro-spectrum");
+  const [heroView, setHeroView] = useState<"eq-curve" | "pro-spectrum" | "classic-vu">("eq-curve");
+  const [selectedHeroFilterId, setSelectedHeroFilterId] = useState<string | null>(
+    profile.filters[0]?.id ?? null,
+  );
 
-  const widgets = preferences.dashboardWidgets?.length
-    ? preferences.dashboardWidgets
-    : DEFAULT_DASHBOARD_WIDGETS;
+  // Automatically migrate legacy 8-card default layout to the crisp 2-row Command Cockpit
+  // while leaving any user-customized saved layout 100% untouched.
+  const storedWidgets = preferences.dashboardWidgets;
+  const isLegacyDefault =
+    preferences.activeDashboardLayoutId === "default" &&
+    storedWidgets?.length === 8 &&
+    storedWidgets[0]?.id === "master-output" &&
+    storedWidgets.every((w) => w.visible);
+  const widgets =
+    storedWidgets?.length && !isLegacyDefault ? storedWidgets : DEFAULT_DASHBOARD_WIDGETS;
 
   const updateWidgets = (next: DashboardWidgetConfig[]) => {
     updatePreferences({ dashboardWidgets: next });
@@ -99,7 +119,7 @@ export const DashboardView: React.FC = () => {
     await saveDashboardLayout({ id, name, widgetsJson: widgets });
     updatePreferences({ activeDashboardLayoutId: id });
     setNewLayoutName("");
-    notify(`Saved dashboard layout "${name}"`, "safe");
+    notify(`Saved cockpit layout "${name}"`, "safe");
   };
 
   const activeOutput =
@@ -114,8 +134,12 @@ export const DashboardView: React.FC = () => {
   const activePreset = presets.find((p) => p.id === preferences.activePresetId) || null;
   const hr = analysis?.analysis.headroom;
 
+  const activeLocalTrack = browserPlayback.currentTrackId
+    ? localLibrary.find((t) => t.id === browserPlayback.currentTrackId) || null
+    : null;
+
   const activeDspModules = [
-    profile.dsp.chain.graphicEq.enabled ? "10-Band GEQ" : null,
+    profile.dsp.chain.graphicEq.enabled ? "Tone/GEQ" : null,
     profile.filters.some((f) => f.enabled)
       ? `PEQ (${profile.filters.filter((f) => f.enabled).length})`
       : null,
@@ -124,263 +148,409 @@ export const DashboardView: React.FC = () => {
     profile.dsp.chain.stereoWidth.enabled ? "Width" : null,
     profile.dsp.chain.loudnessCompensation.enabled ? "Loudness" : null,
     profile.dsp.chain.compressor.enabled ? "Comp" : null,
-    profile.dsp.chain.convolution.enabled ? "FIR Conv" : null,
+    profile.dsp.chain.convolution.enabled ? "FIR" : null,
     profile.dsp.chain.channelRouting.enabled ? "Routing" : null,
-    profile.dsp.limiterEnabled ? "Limiter" : null,
+    profile.dsp.limiterEnabled ? "4× FIR Lim" : null,
   ].filter(Boolean) as string[];
 
+  const truePeakDb =
+    visualizer.truePeakDbfs && visualizer.truePeakDbfs.length >= 2
+      ? Math.max(visualizer.truePeakDbfs[0], visualizer.truePeakDbfs[1])
+      : Math.max(visualizer.peakDbfs[0], visualizer.peakDbfs[1]);
+
+  const lufsVal = visualizer.lufsMomentary;
+  const lufsFrac = lufsVal > -69 ? Math.max(0.06, Math.min(1, (lufsVal + 42) / 42)) : 0.04;
+  const peakFrac = truePeakDb > -85 ? Math.max(0.06, Math.min(1, (truePeakDb + 36) / 36)) : 0.04;
+  const peakColor =
+    truePeakDb > -0.8 ? "var(--danger)" : truePeakDb > -4 ? "var(--warn)" : "var(--safe)";
+  const volPct = Math.round(masterVolume.volumeScalar * 100);
+
+  const latencyMs = audioStatus?.running
+    ? audioStatus.estimatedLatencyMs
+    : (chainTelemetry.latencyFrames / Math.max(8000, activeSampleRateHz)) * 1000;
+
   const renderWidget = (w: DashboardWidgetConfig, idx: number) => {
-    const spanClass = w.span === 3 ? "uz-span-3" : w.span === 2 ? "uz-span-2" : "";
+    // Map widget spans cleanly onto our symmetrical 12-column Command Cockpit grid
+    const colClass =
+      w.id === "live-spectrum" && w.span === 2
+        ? "uz-col-7"
+        : w.id === "channel-meters" && w.span === 1
+          ? "uz-col-5"
+          : w.span === 3
+            ? "uz-col-12"
+            : w.span === 2
+              ? "uz-col-8"
+              : "uz-col-4";
+
     const controls = customizeOpen ? (
       <div style={{ display: "flex", gap: 4 }}>
-        <button className="uz-btn sm" title="Move earlier" onClick={() => moveWidget(idx, -1)}>
+        <button type="button" className="uz-btn sm" title="Move earlier" onClick={() => moveWidget(idx, -1)}>
           <ArrowUp size={12} />
         </button>
-        <button className="uz-btn sm" title="Move later" onClick={() => moveWidget(idx, 1)}>
+        <button type="button" className="uz-btn sm" title="Move later" onClick={() => moveWidget(idx, 1)}>
           <ArrowDown size={12} />
         </button>
-        <button className="uz-btn sm" title="Resize width (1x/2x/3x)" onClick={() => cycleSpan(w.id)}>
+        <button type="button" className="uz-btn sm" title="Resize width (1x/2x/3x)" onClick={() => cycleSpan(w.id)}>
           <Maximize2 size={12} /> {w.span}x
         </button>
-        <button className="uz-btn sm" title="Hide widget" onClick={() => toggleVisible(w.id)}>
+        <button type="button" className="uz-btn sm" title="Hide tile" onClick={() => toggleVisible(w.id)}>
           <EyeOff size={12} />
         </button>
       </div>
     ) : null;
 
     switch (w.id) {
-      case "master-output":
-        return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">
-                <Volume2 size={13} /> Output &amp; Master Volume
-              </span>
-              {controls || (
-                <span className="uz-badge accent">{activeOutput?.transport?.toUpperCase() || "AUDIO"}</span>
-              )}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-              <RotaryKnob
-                label="MASTER"
-                value={Math.round(masterVolume.volumeScalar * 100)}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={75}
-                unit="%"
-                precision={0}
-                size={68}
-                onChange={(pct) => void setMasterVolume(pct / 100, undefined)}
-              />
-              <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
-                <select
-                  className="uz-select"
-                  style={{ width: "100%" }}
-                  aria-label="Active audio output device"
-                  disabled={!isDesktop}
-                  value={activeOutput?.id || ""}
-                  onChange={(e) => e.target.value && void switchDefaultOutput(e.target.value)}
-                >
-                  {(inventory?.outputDevices || []).map((dev) => (
-                    <option key={dev.id} value={dev.id}>
-                      {dev.isDefault ? "★ " : ""}
-                      {dev.name}
-                    </option>
-                  ))}
-                  {!inventory?.outputDevices.length && (
-                    <option value="">{isDesktop ? "Windows Default Audio" : "Browser Web Audio Output"}</option>
-                  )}
-                </select>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    className={`uz-btn sm ${masterVolume.muted ? "danger" : ""}`}
-                    onClick={() => void setMasterVolume(undefined, !masterVolume.muted)}
-                  >
-                    {masterVolume.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                    {masterVolume.muted ? "Muted" : "Mute"}
-                  </button>
-                  <button className="uz-btn sm" onClick={() => setNav("devices")}>
-                    Devices
-                  </button>
-                </div>
-              </div>
-            </div>
-          </section>
-        );
-
-      case "eq-status":
-        return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">
-                <Sliders size={13} /> Equalizer &amp; DSP Engine
-              </span>
-              {controls || (
-                <span className={`uz-badge ${profile.dsp.enabled ? "safe" : "warn"}`}>
-                  <span className={`uz-led ${profile.dsp.enabled ? "on" : "warn"}`} />
-                  {profile.dsp.enabled ? "ACTIVE" : "BYPASSED"}
-                </span>
-              )}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {profile.name}
-                </div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                  {eqApoStatus?.linked
-                    ? "System-Wide: Equalizer APO Live Bridge"
-                    : audioStatus?.running
-                      ? "Active: WASAPI Rust DSP Route"
-                      : "Standby: Local / Monitor Mode"}
-                </div>
-              </div>
-              <button
-                className={`uz-btn ${profile.dsp.enabled ? "primary" : ""}`}
-                onClick={toggleDspBypass}
-              >
-                <Power size={14} /> {profile.dsp.enabled ? "DSP ON" : "BYPASS"}
-              </button>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-              {activeDspModules.length > 0 ? (
-                activeDspModules.map((m) => (
-                  <span key={m} className="uz-badge accent">
-                    {m}
-                  </span>
-                ))
-              ) : (
-                <span className="uz-badge">Unity / Flat Reference</span>
-              )}
-            </div>
-          </section>
-        );
-
-      case "headphone-preset":
-        return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">
-                <Headphones size={13} /> Headphone &amp; Quick Presets
-              </span>
-              {controls || (
-                <button className="uz-btn sm" onClick={() => setNav("headphones")}>
-                  Collection
-                </button>
-              )}
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <select
-                className="uz-select"
-                style={{ flex: 1 }}
-                aria-label="Active headphone profile"
-                value={preferences.activeHeadphoneId || ""}
-                onChange={(e) => updatePreferences({ activeHeadphoneId: e.target.value || null })}
-              >
-                <option value="">No headphone selected</option>
-                {headphones.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.brand} {h.model}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Active Preset: <strong style={{ color: "var(--text-primary)" }}>{activePreset?.name || profile.name}</strong>
-              {activeHp ? ` · ${activeHp.driverType}` : ""}
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-              {presets.slice(0, 6).map((p) => (
-                <button
-                  key={p.id}
-                  className={`uz-btn sm ${preferences.activePresetId === p.id ? "active" : ""}`}
-                  onClick={() => selectPreset(p.id)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </section>
-        );
-
-      case "channel-meters":
-        return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">
-                <Activity size={13} /> L / R Channel Meters
-              </span>
-              {controls || (
-                <span className="mono" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                  L {visualizer.peakDbfs[0] > -90 ? visualizer.peakDbfs[0].toFixed(1) : "−∞"} · R{" "}
-                  {visualizer.peakDbfs[1] > -90 ? visualizer.peakDbfs[1].toFixed(1) : "−∞"} dBFS
-                </span>
-              )}
-            </div>
-            <VisualizerCanvas
-              snapshot={visualizer}
-              config={{
-                ...preferences.visualizer,
-                colorScheme: preferences.meterStyle,
-              }}
-              modeOverride="classic-vu"
-              height={138}
-              compact
-            />
-          </section>
-        );
-
+      /* ======================================================================
+         HERO TILE 1: LIVE MASTERING EQ & FFT SPECTRUM GLASS
+         ====================================================================== */
       case "live-spectrum":
         return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
-            <div className="uz-panel-header">
-              <span className="uz-panel-title">
-                <Activity size={13} /> {dashMeterView === "pro-spectrum" ? "Real-Time Frequency Spectrum" : "Analog Studio VU Meter"}
-              </span>
+          <section key={w.id} className={`uz-panel ${colClass}`} style={{ justifyContent: "space-between" }}>
+            <div className="uz-panel-header" style={{ flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="uz-panel-title" style={{ color: "var(--accent-bright)" }}>
+                  <Sliders size={13} />
+                  {heroView === "eq-curve"
+                    ? `Live Mastering EQ · ${profile.name}`
+                    : heroView === "pro-spectrum"
+                      ? "Real-Time Frequency Spectrum"
+                      : "Analog Studio VU Meter"}
+                </span>
+                <span className="uz-badge">{meterSource.toUpperCase()}</span>
+              </div>
               {controls || (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                  <span className="uz-badge">{meterSource.toUpperCase()}</span>
-                  <div className="uz-seg" role="group" aria-label="Dashboard VU or Spectrum switch">
+                  <div className="uz-seg" role="group" aria-label="Cockpit hero view mode">
                     <button
                       type="button"
-                      className={dashMeterView === "pro-spectrum" ? "active" : ""}
-                      onClick={() => setDashMeterView("pro-spectrum")}
+                      className={heroView === "eq-curve" ? "active" : ""}
+                      onClick={() => setHeroView("eq-curve")}
+                    >
+                      EQ Curve
+                    </button>
+                    <button
+                      type="button"
+                      className={heroView === "pro-spectrum" ? "active" : ""}
+                      onClick={() => setHeroView("pro-spectrum")}
                     >
                       Spectrum
                     </button>
                     <button
                       type="button"
-                      className={dashMeterView === "classic-vu" ? "active" : ""}
-                      onClick={() => setDashMeterView("classic-vu")}
+                      className={heroView === "classic-vu" ? "active" : ""}
+                      onClick={() => setHeroView("classic-vu")}
                     >
                       VU
                     </button>
                   </div>
-                  <button type="button" className="uz-btn sm" onClick={() => setNav("visualizers")}>
-                    14 Modes
+                  <button
+                    type="button"
+                    className="uz-btn sm primary"
+                    onClick={() => setNav("equalizer")}
+                  >
+                    Open EQ <ArrowRight size={12} />
                   </button>
                 </div>
               )}
             </div>
-            <VisualizerCanvas
-              snapshot={visualizer}
-              config={{
-                ...preferences.visualizer,
-                colorScheme: preferences.meterStyle,
-              }}
-              modeOverride={dashMeterView}
-              height={138}
-              compact
-            />
+
+            {heroView === "eq-curve" ? (
+              <div className="uz-glass-frame">
+                <div className="uz-glass-hud mono">
+                  <span style={{ color: "#ffd07a", fontWeight: 700 }}>
+                    ● {activeHp ? `${activeHp.brand} ${activeHp.model}` : "Reference Monitor"} ·{" "}
+                    {profile.dsp.enabled ? "64-BIT DSP ACTIVE" : "BYPASSED"}
+                  </span>
+                  <span style={{ color: "#9ee5be" }}>
+                    HEADROOM −{(hr?.appliedHeadroomDb ?? 0).toFixed(1)} dB ·{" "}
+                    {profile.dsp.clippingPolicy.toUpperCase()}
+                  </span>
+                </div>
+                <ParametricGraph
+                  filters={profile.filters}
+                  selectedFilterId={selectedHeroFilterId}
+                  auditionFilterId={auditionFilterId}
+                  analysis={analysis}
+                  visualizer={visualizer}
+                  stockFrCurve={activeHp?.measurement?.points ?? null}
+                  stockFrLabel={activeHp?.measurement ? `${activeHp.brand} ${activeHp.model}` : null}
+                  targetCurve={null}
+                  showSpectrum={true}
+                  showStockFr={true}
+                  showTarget={false}
+                  showPredicted={false}
+                  showIndividual={true}
+                  channelView="stereo"
+                  gainRangeDb={18}
+                  freqZoom={[20, 20000]}
+                  smoothing="none"
+                  graphColor={preferences.graphColor || undefined}
+                  height={208}
+                  onSelectFilter={setSelectedHeroFilterId}
+                  onUpdateFilter={(id, patch, commit) =>
+                    updateProfile((p) => {
+                      const f = p.filters.find((item) => item.id === id);
+                      if (f) Object.assign(f, patch);
+                      return p;
+                    }, commit)
+                  }
+                  onAddFilterAt={(freqHz, gainDb, kind = "peak") =>
+                    updateProfile((p) => {
+                      const id = `f-${Date.now().toString(36)}`;
+                      p.filters.push({
+                        id,
+                        enabled: true,
+                        kind,
+                        frequencyHz: Math.round(freqHz * 10) / 10,
+                        gainDb: Math.round(gainDb * 10) / 10,
+                        q: 1.41,
+                        channel: "stereo",
+                      });
+                      setSelectedHeroFilterId(id);
+                      return p;
+                    }, true)
+                  }
+                  onDeleteFilter={(id) =>
+                    updateProfile((p) => {
+                      p.filters = p.filters.filter((f) => f.id !== id);
+                      return p;
+                    }, true)
+                  }
+                  onToggleAudition={(id) => setAuditionFilterId(auditionFilterId === id ? null : id)}
+                  onResetZoom={() => {}}
+                />
+              </div>
+            ) : (
+              <div className="uz-glass-frame" style={{ padding: 6 }}>
+                <VisualizerCanvas
+                  snapshot={visualizer}
+                  config={{
+                    ...preferences.visualizer,
+                    colorScheme: preferences.meterStyle || "amber-warm",
+                  }}
+                  modeOverride={heroView}
+                  height={228}
+                  compact
+                />
+              </div>
+            )}
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                {activeDspModules.length > 0 ? (
+                  activeDspModules.map((m) => (
+                    <span key={m} className="uz-badge accent">
+                      {m}
+                    </span>
+                  ))
+                ) : (
+                  <span className="uz-badge">Flat Reference · Unity Gain</span>
+                )}
+              </div>
+              <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                Drag curve nodes directly · Double-click to add band
+              </span>
+            </div>
           </section>
         );
 
+      /* ======================================================================
+         HERO TILE 2: DUAL WARM BACKLIT ANALOG VU METERS
+         ====================================================================== */
+      case "channel-meters":
+        return (
+          <section key={w.id} className={`uz-panel ${colClass}`} style={{ justifyContent: "space-between" }}>
+            <div className="uz-panel-header">
+              <span className="uz-panel-title">
+                <Activity size={13} /> Analog VU · IEC 300 ms
+              </span>
+              {controls || (
+                <button type="button" className="uz-btn sm" onClick={() => setNav("visualizers")}>
+                  14 Modes
+                </button>
+              )}
+            </div>
+
+            <div className="uz-glass-frame" style={{ padding: 6 }}>
+              <VisualizerCanvas
+                snapshot={visualizer}
+                config={{
+                  ...preferences.visualizer,
+                  colorScheme: preferences.meterStyle || "amber-warm",
+                }}
+                modeOverride="classic-vu"
+                height={208}
+                compact
+              />
+            </div>
+
+            <div
+              className="mono"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 8,
+                fontSize: 11.5,
+                color: "var(--text-secondary)",
+              }}
+            >
+              <span>
+                L {visualizer.peakDbfs[0] > -90 ? `${visualizer.peakDbfs[0].toFixed(1)}` : "−∞"} dBFS
+              </span>
+              <span style={{ color: peakColor, fontWeight: 700 }}>
+                TP {truePeakDb > -90 ? `${truePeakDb.toFixed(1)} dBTP` : "−∞"}
+              </span>
+              <span>
+                R {visualizer.peakDbfs[1] > -90 ? `${visualizer.peakDbfs[1].toFixed(1)}` : "−∞"} dBFS
+              </span>
+            </div>
+          </section>
+        );
+
+      /* ======================================================================
+         ROW 2 LEFT: ALBUM-ART NOW PLAYING, OUTPUT & SESSIONS TILE
+         ====================================================================== */
+      case "now-playing":
+        return (
+          <section key={w.id} className={`uz-panel ${colClass}`} style={{ justifyContent: "space-between" }}>
+            <div className="uz-panel-header">
+              <span className="uz-panel-title">Now Playing &amp; Output</span>
+              {controls || (
+                <button type="button" className="uz-btn sm" onClick={() => setNav("mixer")}>
+                  Mixer ({sessions.length})
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              {activeLocalTrack?.artworkDataUrl ? (
+                <img
+                  src={activeLocalTrack.artworkDataUrl}
+                  alt="Track artwork"
+                  style={{ width: 68, height: 68, borderRadius: 11, objectFit: "cover", flexShrink: 0 }}
+                />
+              ) : (
+                <div className="uz-album-cover mono">
+                  {isDesktop
+                    ? `${Math.round((activeOutput?.supportedSampleRates[0] || activeSampleRateHz) / 1000)}k`
+                    : "WEB"}
+                </div>
+              )}
+
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 800,
+                    color: "var(--accent-bright)",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.08em",
+                  }}
+                >
+                  {mediaInfo.sourceApp || (isDesktop ? "Windows Media" : "Browser Audio")}
+                </div>
+                <div
+                  style={{
+                    fontWeight: 800,
+                    fontSize: 14,
+                    marginTop: 2,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {mediaInfo.title || "Ready for Audio Playback"}
+                </div>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: "var(--text-secondary)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {mediaInfo.artist || "Spotify · YouTube Music · Chrome · Local Files"}
+                </div>
+                <div style={{ display: "flex", gap: 5, marginTop: 7 }}>
+                  <button
+                    type="button"
+                    className="uz-btn sm"
+                    disabled={!isDesktop}
+                    aria-label="Previous track"
+                    onClick={() => void bridge.sendMediaCommand("previous")}
+                  >
+                    <SkipBack size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="uz-btn sm primary"
+                    aria-label="Play or pause"
+                    onClick={() =>
+                      isDesktop
+                        ? void bridge.sendMediaCommand("play_pause")
+                        : void toggleLocalPlayPause()
+                    }
+                  >
+                    {mediaInfo.playing ? <Pause size={13} /> : <Play size={13} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="uz-btn sm"
+                    disabled={!isDesktop}
+                    aria-label="Next track"
+                    onClick={() => void bridge.sendMediaCommand("next")}
+                  >
+                    <SkipForward size={13} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Integrated Output Switcher + Quick Mute */}
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <select
+                className="uz-select"
+                style={{ flex: 1, minWidth: 0 }}
+                aria-label="Active audio output device"
+                disabled={!isDesktop}
+                value={activeOutput?.id || ""}
+                onChange={(e) => e.target.value && void switchDefaultOutput(e.target.value)}
+              >
+                {(inventory?.outputDevices || []).map((dev) => (
+                  <option key={dev.id} value={dev.id}>
+                    {dev.isDefault ? "★ " : ""}
+                    {dev.name}
+                  </option>
+                ))}
+                {!inventory?.outputDevices.length && (
+                  <option value="">
+                    {isDesktop ? "Windows Default Audio" : "Browser Web Audio Output"}
+                  </option>
+                )}
+              </select>
+              <button
+                type="button"
+                className={`uz-btn sm ${masterVolume.muted ? "danger" : ""}`}
+                aria-label={masterVolume.muted ? "Unmute output" : "Mute output"}
+                onClick={() => void setMasterVolume(undefined, !masterVolume.muted)}
+              >
+                {masterVolume.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+            </div>
+          </section>
+        );
+
+      /* ======================================================================
+         ROW 2 CENTER: XENEON RADIAL ARC TELEMETRY RINGS + HEADROOM
+         ====================================================================== */
       case "headroom-clip":
         return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
+          <section key={w.id} className={`uz-panel ${colClass}`} style={{ justifyContent: "space-between" }}>
             <div className="uz-panel-header">
-              <span className="uz-panel-title">Headroom, Clipping &amp; Format</span>
+              <span className="uz-panel-title">Audio Telemetry Rings</span>
               {controls || (
                 <span
                   className={`uz-badge ${
@@ -397,106 +567,233 @@ export const DashboardView: React.FC = () => {
                 </span>
               )}
             </div>
-            <div className="uz-grid-2" style={{ gap: 8 }}>
-              <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>SAMPLE RATE / DEPTH</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-                  {((activeOutput?.supportedSampleRates[0] || visualizer.sampleRateHz || 48000) / 1000).toFixed(1)} kHz /{" "}
-                  {activeOutput?.supportedBitDepths[0] || 32}-bit
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-around", gap: 6, padding: "4px 0" }}>
+              <RadialGauge
+                label="LUFS"
+                valueText={lufsVal > -69 ? lufsVal.toFixed(1) : "−∞"}
+                sublabel="Momentary"
+                fraction={lufsFrac}
+                color="var(--accent-cyan)"
+                size={90}
+                title="ITU-R BS.1770 K-weighted Momentary Loudness"
+              />
+              <RadialGauge
+                label="dBTP"
+                valueText={truePeakDb > -85 ? truePeakDb.toFixed(1) : "−∞"}
+                sublabel={profile.dsp.limiterEnabled ? "4× FIR Lim" : "No Limiter"}
+                fraction={peakFrac}
+                color={peakColor}
+                size={90}
+                title="4× Oversampled 48-Tap FIR True Peak"
+              />
+              <RadialGauge
+                label="VOL"
+                valueText={masterVolume.muted ? "MUTE" : `${volPct}%`}
+                sublabel="Scroll to trim"
+                fraction={masterVolume.muted ? 0 : masterVolume.volumeScalar}
+                color={masterVolume.muted ? "var(--danger)" : "var(--accent)"}
+                size={90}
+                title="Master Output Volume (scroll wheel here to adjust)"
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const step = e.deltaY < 0 ? 0.04 : -0.04;
+                  const next = Math.max(0, Math.min(1, masterVolume.volumeScalar + step));
+                  void setMasterVolume(next, false);
+                }}
+              />
+            </div>
+
+            <div
+              className="uz-well mono"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 6,
+                fontSize: 10.5,
+                flexWrap: "wrap",
+              }}
+            >
+              <span>HR −{(hr?.appliedHeadroomDb ?? 0).toFixed(1)} dB</span>
+              <span>EFF {(hr?.effectivePreampDb ?? 0) >= 0 ? "+" : ""}{(hr?.effectivePreampDb ?? 0).toFixed(1)} dB</span>
+              <span>LAT {latencyMs.toFixed(1)} ms</span>
+              <span>GR {chainTelemetry.limiterGrDb.toFixed(1)} dB</span>
+            </div>
+          </section>
+        );
+
+      /* ======================================================================
+         ROW 2 RIGHT: XENEON TACTILE 2×3 PRESET & DSP MACRO TOUCH PADS
+         ====================================================================== */
+      case "headphone-preset":
+        return (
+          <section key={w.id} className={`uz-panel ${colClass}`} style={{ justifyContent: "space-between" }}>
+            <div className="uz-panel-header">
+              <span className="uz-panel-title">
+                <Headphones size={13} /> Preset &amp; DSP Touch Pads
+              </span>
+              {controls || (
+                <button type="button" className="uz-btn sm" onClick={() => setNav("headphones")}>
+                  Collection
+                </button>
+              )}
+            </div>
+
+            <select
+              className="uz-select"
+              style={{ width: "100%" }}
+              aria-label="Active headphone profile"
+              value={preferences.activeHeadphoneId || ""}
+              onChange={(e) => updatePreferences({ activeHeadphoneId: e.target.value || null })}
+            >
+              <option value="">No headphone selected</option>
+              {headphones.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.brand} {h.model} ({h.driverType})
+                </option>
+              ))}
+            </select>
+
+            <div className="uz-macro-grid">
+              {presets.slice(0, 4).map((p) => {
+                const isSelected = preferences.activePresetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`uz-macro-pad ${isSelected ? "active" : ""}`}
+                    onClick={() => selectPreset(p.id)}
+                    title={p.description}
+                  >
+                    <span className={`uz-led ${isSelected ? "on" : "accent"}`} />
+                    <div style={{ width: "100%", overflow: "hidden" }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {p.name}
+                      </div>
+                      <div className="mono" style={{ fontSize: 10, opacity: 0.72 }}>
+                        {p.category}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                className={`uz-macro-pad ${profile.dsp.enabled ? "safe-on" : ""}`}
+                onClick={toggleDspBypass}
+                title="Toggle DSP Engine Bypass (B)"
+              >
+                <span className={`uz-led ${profile.dsp.enabled ? "on" : "warn"}`} />
+                <div>
+                  <div style={{ fontSize: 11.5, fontWeight: 800 }}>
+                    {profile.dsp.enabled ? "DSP ON" : "BYPASS"}
+                  </div>
+                  <div className="mono" style={{ fontSize: 10, opacity: 0.72 }}>
+                    Engine
+                  </div>
                 </div>
-              </div>
-              <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>APPLIED HEADROOM</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-                  −{(hr?.appliedHeadroomDb ?? 0).toFixed(1)} dB
+              </button>
+
+              <button
+                type="button"
+                className={`uz-macro-pad ${abSlot === "B" ? "active" : ""}`}
+                onClick={() => switchAbSlot(abSlot === "A" ? "B" : "A")}
+                title="Instant A/B profile comparison"
+              >
+                <span className="uz-led accent" />
+                <div>
+                  <div style={{ fontSize: 11.5, fontWeight: 800 }}>Slot {abSlot}</div>
+                  <div className="mono" style={{ fontSize: 10, opacity: 0.72 }}>
+                    A/B Flip
+                  </div>
                 </div>
-              </div>
-              <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>EFFECTIVE PREAMP</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-                  {(hr?.effectivePreampDb ?? 0) >= 0 ? "+" : ""}
-                  {(hr?.effectivePreampDb ?? 0).toFixed(1)} dB
+              </button>
+            </div>
+          </section>
+        );
+
+      /* ======================================================================
+         OPTIONAL STANDALONE CUSTOMIZABLE TILES (Available in Customize Drawer)
+         ====================================================================== */
+      case "master-output":
+        return (
+          <section key={w.id} className={`uz-panel ${colClass}`}>
+            <div className="uz-panel-header">
+              <span className="uz-panel-title">
+                <Volume2 size={13} /> Standalone Master Dial
+              </span>
+              {controls || (
+                <span className="uz-badge accent">{activeOutput?.transport?.toUpperCase() || "AUDIO"}</span>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <RotaryKnob
+                label="MASTER"
+                value={volPct}
+                min={0}
+                max={100}
+                step={1}
+                defaultValue={75}
+                unit="%"
+                precision={0}
+                size={68}
+                onChange={(pct) => void setMasterVolume(pct / 100, undefined)}
+              />
+              <div style={{ flex: 1, fontSize: 12, color: "var(--text-secondary)" }}>
+                <div style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                  {isDesktop ? activeOutput?.name || "Windows Default Audio" : "Browser Web Audio Output"}
                 </div>
-              </div>
-              <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>COMP / LIMITER GR</div>
-                <div className="mono" style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-                  {chainTelemetry.compressorGrDb.toFixed(1)} / {chainTelemetry.limiterGrDb.toFixed(1)} dB
+                <div className="mono" style={{ fontSize: 11, marginTop: 4 }}>
+                  {((activeOutput?.supportedSampleRates[0] || activeSampleRateHz) / 1000).toFixed(1)} kHz ·{" "}
+                  {isDesktop ? `${activeOutput?.supportedBitDepths[0] || 32}-bit` : "32-bit float"}
                 </div>
               </div>
             </div>
           </section>
         );
 
-      case "now-playing":
+      case "eq-status":
         return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
+          <section key={w.id} className={`uz-panel ${colClass}`}>
             <div className="uz-panel-header">
-              <span className="uz-panel-title">Audio Source &amp; Sessions</span>
+              <span className="uz-panel-title">
+                <Sliders size={13} /> Equalizer &amp; DSP Engine
+              </span>
               {controls || (
-                <button className="uz-btn sm" onClick={() => setNav("mixer")}>
-                  Mixer ({sessions.length})
-                </button>
+                <span className={`uz-badge ${profile.dsp.enabled ? "safe" : "warn"}`}>
+                  {profile.dsp.enabled ? "ACTIVE" : "BYPASSED"}
+                </span>
               )}
             </div>
-            <div className="uz-well" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {mediaInfo.title || "No active Windows media track"}
-                </div>
-                <div style={{ fontSize: 11.5, color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {mediaInfo.artist
-                    ? `${mediaInfo.artist}${mediaInfo.sourceApp ? ` · ${mediaInfo.sourceApp}` : ""}`
-                    : mediaInfo.sourceApp || "Play audio in Chrome, Spotify, YouTube Music, or Games"}
+                <div style={{ fontSize: 14, fontWeight: 700 }}>{activePreset?.name || profile.name}</div>
+                <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>
+                  {eqApoStatus?.linked
+                    ? "System-Wide: Equalizer APO Bridge (Unverified)"
+                    : audioStatus?.running
+                      ? "Active: WASAPI Rust DSP Route"
+                      : isDesktop
+                        ? "Standby: Loopback Monitor"
+                        : "Active: Browser Web Audio Engine"}
                 </div>
               </div>
-              <div style={{ display: "flex", gap: 4 }}>
-                <button
-                  type="button"
-                  className="uz-btn sm"
-                  disabled={!isDesktop}
-                  aria-label="Previous track"
-                  onClick={() => void bridge.sendMediaCommand("previous")}
-                >
-                  <SkipBack size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="uz-btn sm primary"
-                  aria-label="Play or pause"
-                  onClick={() =>
-                    isDesktop
-                      ? void bridge.sendMediaCommand("play_pause")
-                      : void toggleLocalPlayPause()
-                  }
-                >
-                  {mediaInfo.playing ? <Pause size={13} /> : <Play size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="uz-btn sm"
-                  disabled={!isDesktop}
-                  aria-label="Next track"
-                  onClick={() => void bridge.sendMediaCommand("next")}
-                >
-                  <SkipForward size={13} />
-                </button>
-              </div>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-              {sessions.slice(0, 4).map((s) => (
-                <span key={s.sessionId} className={`uz-badge ${s.state === "active" ? "safe" : ""}`}>
-                  {s.appName} {Math.round(s.volumeScalar * 100)}%
-                </span>
-              ))}
-              {!sessions.length && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>No active audio sessions reported.</span>}
+              <button
+                type="button"
+                className={`uz-btn sm ${profile.dsp.enabled ? "primary" : ""}`}
+                onClick={toggleDspBypass}
+              >
+                <Power size={13} /> {profile.dsp.enabled ? "DSP ON" : "BYPASS"}
+              </button>
             </div>
           </section>
         );
 
       case "system-perf":
         return (
-          <section key={w.id} className={`uz-panel ${spanClass}`}>
+          <section key={w.id} className={`uz-panel ${colClass}`}>
             <div className="uz-panel-header">
               <span className="uz-panel-title">
                 <Cpu size={13} /> Input, Latency &amp; Resources
@@ -514,24 +811,16 @@ export const DashboardView: React.FC = () => {
             </div>
             <div className="uz-grid-3" style={{ gap: 8 }}>
               <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>DSP LATENCY</div>
-                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
-                  {audioStatus?.running
-                    ? `${audioStatus.estimatedLatencyMs.toFixed(1)} ms`
-                    : `${((chainTelemetry.latencyFrames / Math.max(8000, activeSampleRateHz)) * 1000).toFixed(1)} ms`}
-                </div>
+                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>LATENCY</div>
+                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>{latencyMs.toFixed(1)} ms</div>
               </div>
               <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>APP CPU</div>
-                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
-                  {resources.cpuPercent.toFixed(1)}%
-                </div>
+                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>CPU</div>
+                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>{resources.cpuPercent.toFixed(1)}%</div>
               </div>
               <div className="uz-well">
-                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>APP RAM</div>
-                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
-                  {resources.memoryMb.toFixed(0)} MB
-                </div>
+                <div style={{ fontSize: 10, color: "var(--text-muted)" }}>RAM</div>
+                <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>{resources.memoryMb.toFixed(0)} MB</div>
               </div>
             </div>
           </section>
@@ -544,20 +833,35 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--gap)" }}>
-      {/* Dashboard Layout Header Bar */}
-      <div className="uz-panel" style={{ padding: "10px 14px", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+      {/* Slim Cockpit Header Strip (zero oversized banner card!) */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 10,
+          padding: "2px 2px",
+        }}
+      >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <LayoutGrid size={16} color="var(--accent-bright)" />
+          <LayoutGrid size={16} color="var(--accent)" />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>Control Room Dashboard</div>
-            <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-              Modular hardware telemetry · Reorder, resize, hide widgets, and save layouts
+            <div style={{ fontWeight: 800, fontSize: 14, letterSpacing: "0.02em" }}>
+              Command Cockpit
+            </div>
+            <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              {activeHp ? `${activeHp.brand} ${activeHp.model}` : "Studio Reference"} ·{" "}
+              {activePreset?.name || profile.name} ·{" "}
+              {((activeOutput?.supportedSampleRates[0] || activeSampleRateHz) / 1000).toFixed(1)} kHz
             </div>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
           <select
             className="uz-select"
+            style={{ height: 30 }}
             aria-label="Saved dashboard layouts"
             value={preferences.activeDashboardLayoutId}
             onChange={(e) => {
@@ -571,7 +875,7 @@ export const DashboardView: React.FC = () => {
               }
             }}
           >
-            <option value="default">Layout: Studio Default</option>
+            <option value="default">Layout: Cockpit Default</option>
             {dashboardLayouts.map((l) => (
               <option key={l.id} value={l.id}>
                 Layout: {l.name}
@@ -579,15 +883,16 @@ export const DashboardView: React.FC = () => {
             ))}
           </select>
           <button
-            className={`uz-btn ${customizeOpen ? "active" : ""}`}
+            type="button"
+            className={`uz-btn sm ${customizeOpen ? "active" : ""}`}
             onClick={() => setCustomizeOpen((v) => !v)}
           >
-            <LayoutGrid size={13} /> {customizeOpen ? "Done Customizing" : "Customize Layout"}
+            <LayoutGrid size={12} /> {customizeOpen ? "Done" : "Customize Cockpit"}
           </button>
         </div>
       </div>
 
-      {/* Layout Customizer Drawer */}
+      {/* Collapsible Cockpit Customizer Drawer */}
       {customizeOpen && (
         <div className="uz-panel" style={{ gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
@@ -595,6 +900,7 @@ export const DashboardView: React.FC = () => {
               {widgets.map((w) => (
                 <button
                   key={w.id}
+                  type="button"
                   className={`uz-btn sm ${w.visible ? "active" : ""}`}
                   onClick={() => toggleVisible(w.id)}
                 >
@@ -602,19 +908,22 @@ export const DashboardView: React.FC = () => {
                 </button>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
               <input
                 className="uz-input"
+                style={{ height: 30 }}
                 placeholder="New layout name..."
                 value={newLayoutName}
                 onChange={(e) => setNewLayoutName(e.target.value)}
               />
-              <button className="uz-btn primary" onClick={() => void handleSaveLayout()}>
-                <Save size={13} /> Save Layout
+              <button type="button" className="uz-btn sm primary" onClick={() => void handleSaveLayout()}>
+                <Save size={12} /> Save Layout
               </button>
               {preferences.activeDashboardLayoutId !== "default" && (
                 <button
-                  className="uz-btn danger"
+                  type="button"
+                  className="uz-btn sm danger"
+                  aria-label="Delete active layout"
                   onClick={() => {
                     void deleteDashboardLayout(preferences.activeDashboardLayoutId);
                     updatePreferences({
@@ -623,11 +932,12 @@ export const DashboardView: React.FC = () => {
                     });
                   }}
                 >
-                  <Trash2 size={13} />
+                  <Trash2 size={12} />
                 </button>
               )}
               <button
-                className="uz-btn"
+                type="button"
+                className="uz-btn sm"
                 onClick={() => updateWidgets(DEFAULT_DASHBOARD_WIDGETS)}
               >
                 Reset Default
@@ -637,8 +947,8 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* Modular Widget Grid */}
-      <div className="uz-grid-3">
+      {/* Symmetrical 12-Column XENEON Command Cockpit Grid */}
+      <div className="uz-grid-12">
         {widgets.map((w, idx) => (w.visible ? renderWidget(w, idx) : null))}
       </div>
     </div>

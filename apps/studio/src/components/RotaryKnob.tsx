@@ -114,7 +114,11 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
   const hasArc = Math.abs(arcEnd - arcStart) > 0.8;
 
   return (
-    <div className="uz-knob-wrap" style={{ opacity: disabled ? 0.45 : 1 }}>
+    <div
+      className="uz-knob-wrap"
+      style={{ opacity: disabled ? 0.45 : 1 }}
+      title={`${label}: drag vertically or scroll · Shift for fine precision · double-click to reset`}
+    >
       <svg
         className="uz-knob-svg"
         width={size}
@@ -135,52 +139,79 @@ export const RotaryKnob: React.FC<RotaryKnobProps> = ({
         onDoubleClick={() => !disabled && onChange(clampStep(defaultValue))}
       >
         <defs>
-          <radialGradient id={`knob-cap-${label.replace(/\W/g, "")}`} cx="35%" cy="30%" r="70%">
-            <stop offset="0%" stopColor="rgba(255,255,255,0.16)" />
-            <stop offset="100%" stopColor="rgba(0,0,0,0.45)" />
+          <radialGradient id={`knob-cap-${label.replace(/\W/g, "")}`} cx="32%" cy="28%" r="72%">
+            <stop offset="0%" stopColor="rgba(255,255,255,0.28)" />
+            <stop offset="55%" stopColor="rgba(128,118,108,0.06)" />
+            <stop offset="100%" stopColor="rgba(0,0,0,0.52)" />
           </radialGradient>
         </defs>
+        {/* Subtle knurled scale ticks */}
+        {Array.from({ length: 11 }, (_, i) => {
+          const tickAng = START_ANGLE + (i / 10) * (END_ANGLE - START_ANGLE);
+          const p1 = polarToCartesian(cx, cy, trackR + 3.2, tickAng);
+          const p2 = polarToCartesian(cx, cy, trackR + 4.8, tickAng);
+          return (
+            <line
+              key={i}
+              x1={p1.x}
+              y1={p1.y}
+              x2={p2.x}
+              y2={p2.y}
+              stroke="var(--border-strong)"
+              strokeWidth={i === 5 && bipolar ? 1.4 : 0.9}
+              strokeLinecap="round"
+            />
+          );
+        })}
         {/* Background track */}
         <path
           d={describeArc(cx, cy, trackR, START_ANGLE, END_ANGLE)}
           fill="none"
-          stroke="var(--border-strong)"
-          strokeWidth={3.2}
+          stroke="var(--ring-track)"
+          strokeWidth={3.4}
           strokeLinecap="round"
         />
-        {/* Active arc */}
+        {/* Active glowing arc */}
         {hasArc && (
           <path
             d={describeArc(cx, cy, trackR, arcStart, arcEnd)}
             fill="none"
             stroke={accentColor || "var(--accent)"}
-            strokeWidth={3.4}
+            strokeWidth={3.6}
             strokeLinecap="round"
           />
         )}
-        {/* Milled metallic dial body */}
+        {/* Weighted milled metallic dial body */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={capR + 1.2}
+          fill="var(--bg-well)"
+          stroke="var(--knob-rim, var(--border-strong))"
+          strokeWidth={1.3}
+        />
         <circle
           cx={cx}
           cy={cy}
           r={capR}
           fill="var(--bg-elevated)"
           stroke="var(--border-strong)"
-          strokeWidth={1.2}
+          strokeWidth={0.9}
         />
         <circle
           cx={cx}
           cy={cy}
-          r={capR - 1}
+          r={capR - 0.8}
           fill={`url(#knob-cap-${label.replace(/\W/g, "")})`}
         />
-        {/* Illuminated pointer indicator */}
+        {/* Illuminated machined pointer notch */}
         <line
           x1={ptrInner.x}
           y1={ptrInner.y}
           x2={ptrOuter.x}
           y2={ptrOuter.y}
-          stroke={accentColor || "var(--accent-bright)"}
-          strokeWidth={2.2}
+          stroke={accentColor || "var(--knob-ptr, var(--accent-bright))"}
+          strokeWidth={2.5}
           strokeLinecap="round"
         />
       </svg>

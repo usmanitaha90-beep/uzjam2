@@ -16,12 +16,12 @@ import { useUzjam } from "../state/useUzjamStore";
 import type { DspSelfTestReport, EdgeLayoutId, ThemeId } from "../types/uzjam";
 
 const THEMES: { id: ThemeId; name: string; desc: string; swatch: string }[] = [
-  { id: "light-studio", name: "Light Studio (Default)", desc: "Crisp daylight studio console", swatch: "#2563eb" },
-  { id: "reference-studio", name: "Reference Studio", desc: "Deep graphite & studio blue", swatch: "#3b82f6" },
-  { id: "analog-heritage", name: "Analog Heritage", desc: "Warm walnut, vintage amber & copper", swatch: "#e0952b" },
-  { id: "cyber", name: "Cyber", desc: "Obsidian slate with configurable RGB", swatch: "#00e5ff" },
-  { id: "minimal", name: "Minimal", desc: "Monochromatic matte distraction-free", swatch: "#e4e4e7" },
-  { id: "oled-black", name: "OLED Black", desc: "True #000000 black for OLED panels", swatch: "#60a5fa" },
+  { id: "light-studio", name: "Champagne Silver (Light Default)", desc: "Brushed aluminum faceplate + recessed obsidian OLED glass", swatch: "#c86a15" },
+  { id: "reference-studio", name: "Obsidian Cockpit (Dark)", desc: "Matte carbon cockpit tiles, luminous amber & cyan telemetry", swatch: "#f5a638" },
+  { id: "analog-heritage", name: "Analog Heritage Rack", desc: "19\" brushed gunmetal, backlit amber VU & copper trim", swatch: "#e59a2e" },
+  { id: "cyber", name: "Cyber Telemetry", desc: "Deep obsidian slate with high-contrast cyan & magenta accents", swatch: "#00e5ff" },
+  { id: "minimal", name: "Minimal Studio", desc: "Monochromatic matte hardware distraction-free finish", swatch: "#e4e4e7" },
+  { id: "oled-black", name: "OLED True Black", desc: "Pure #000000 chassis with warm gold glass telemetry", swatch: "#f5a638" },
 ];
 
 export const EdgeSettingsView: React.FC<{ onOpenWizard: () => void }> = ({ onOpenWizard }) => {
