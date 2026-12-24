@@ -1,6 +1,6 @@
 # UZjam 2.0 Testing & Verification Record
 
-Recorded **22 December 2026** against branch `uzjam-2.0`, commit **`ec19623`** (rebuilt after removing `React.lazy` tab chunks that hung Tauri WebView2 on tab switches and adding `StudioErrorBoundary`).
+Recorded **24 December 2026** against branch `uzjam-2.0`, commit **`792d472`** (rebuilt after the FabFilter Pro-Q × Analog Heritage × XENEON EDGE Command Cockpit UI/UX redesign and live browser visual QA pass).
 
 ## 1. Automated Verification Results (All Executed & Passing — 146/146)
 
@@ -12,14 +12,14 @@ Recorded **22 December 2026** against branch `uzjam-2.0`, commit **`ec19623`** (
 | `npm run test:web` | Legacy web UI, live faders, persistence, recovery, session flush | **PASS** (23/23) |
 | `npm run test:extension` | Chrome MV3 permission boundary, bounded PCM transport, audio worklet | **PASS** (20/20) |
 | `npm run test:dsp-reference` | Reference biquad & response checks | **PASS** |
-| `npm run check:frontend-boundary` | Enforces engine-owned DSP math across `apps/web/src/app.js` + all 25 `apps/studio/src/` files | **PASS** |
+| `npm run check:frontend-boundary` | Enforces engine-owned DSP math across `apps/web/src/app.js` + all 26 `apps/studio/src/` files | **PASS** |
 | `npm run validate:schema` | Draft 2020-12 JSON Schema validation | **PASS** |
 | `cargo fmt --all -- --check` | Workspace Rust formatting | **PASS** |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Strict Rust 1.98 lints across all crates & tests | **PASS** (0 warnings) |
 | `cargo test --workspace --all-targets` | `uzjam-apo-ffi` (8), `uzjam-audio` (16 incl. live Windows WASAPI probe), `uzjam-core` (4), `uzjam-desktop` (10 incl. XENEON EDGE DPI tests), `uzjam-dsp` (27 incl. ITU-R BS.1770-4 4× 48-tap FIR true-peak tests), `verification_suite` (7) | **PASS** (72/72) |
 | `cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture` | Full 2.0 s sweep (96k frames @ -3 dBFS), 4-stage `StereoTest` (192k frames), Smooth PCM parity (< 0.15 dB), 44.1/96 kHz edge headroom, ITU-R BS.1770-4 Fs/4 (+3.01 dBTP) meter & limiter ceiling check, 10 s full-chain soak | **PASS** (7/7 in 0.24 s) |
 | `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-apo.ps1` | C++ `uzjam_endpoint_apo.dll` + `apo_smoke.exe` COM, format, latency & DSP smoke test | **PASS** |
-| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall` | Full validation + code-split Studio bundle + Windows 2.0.0 release executable, NSIS installer, extension ZIP, APO staging & SHA-256 checksums | **PASS** (1m 39s) |
+| `powershell -ExecutionPolicy Bypass -File .\tools\build-windows-release.ps1 -DevelopmentBuild -SkipInstall` | Full validation + clean Studio bundle + Windows 2.0.0 release executable, NSIS installer, extension ZIP, APO staging & SHA-256 checksums | **PASS** (2m 10s) |
 
 ## 2. Measured Performance & Bundle Benchmarks (`b4d4e2b`, Windows 11 x64, 16 logical cores)
 
@@ -30,8 +30,8 @@ Recorded **22 December 2026** against branch `uzjam-2.0`, commit **`ec19623`** (
   - Measured 5-second idle CPU: **`0.23%`** (target `< 2%`).
   - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**).
   - WebView2 child Working Set: **`118.79 MB`**; Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
-- **Studio Web Production Bundle (Clean Non-Circular Vendor Split):**
-  - Entry JS `dist/assets/index-*.js`: **`269.25 kB`** (**`75.20 kB gzip`**) containing all 10 views + EDGE companion directly with zero `React.lazy` tab delays and zero chunk-size warnings; `music-metadata` (`core-*.js`, `137.00 kB`) loads lazily only when local audio files are imported.
+- **Studio Web Production Bundle (Clean Non-Circular Vendor Split, `792d472`):**
+  - Entry JS `dist/assets/index-*.js`: **`282.48 kB`** (**`79.24 kB gzip`**) containing all 10 views + EDGE companion + `RadialGauge` directly with zero `React.lazy` tab delays and zero chunk-size warnings; `music-metadata` (`core-*.js`, `137.00 kB`) loads lazily only when local audio files are imported.
 - **Live Windows WASAPI Hardware Probe (`uzjam-audio::windows::tests::live_wasapi_hardware_enumeration_and_loopback_lifecycle`):**
   - Enumerated 5 active physical outputs (`Speakers (Razer Nommo V2 Pro)` default 48 kHz stereo, `2 - R45w-30`, `3 - Odyssey G91F`, `Headphones (2- Razer Seiren V3 Chroma)`, `Speakers (Realtek(R) Audio)`) and 8 sources; attached `WasapiLoopbackMonitor` live, verified 48 kHz snapshot, and shut down cleanly.
   - Confirmed physical Corsair XENEON EDGE display present on `\\.\DISPLAY6` (`2560 × 720`, mixed-DPI desktop alongside `\\.\DISPLAY1` at `4096 × 1152`).
@@ -47,12 +47,16 @@ Verified across two live interactive browser sessions with zero uncaught console
    - Reloading preserved the track as `"NEEDS RECONNECT"`; re-selecting `uzjam-test-track.wav` reconnected without duplicating (`Your Local Tracks (1)`).
    - Playing intentionally malformed `uzjam-corrupt.mp3` displayed `'Audio format in "uzjam-corrupt.mp3" is unsupported or corrupt.'` cleanly without crashing; clearing the library returned cleanly to `Your Local Tracks (0)` and revoked object URLs.
 4. **Devices & Routing, DSP Rack & Visualizers:** 5-route Capability Matrix rendered, Windows-only buttons disabled in browser, Browser Test Signal Generator functional, per-module `NOT APPLIED ON BROWSER WEB AUDIO` warnings in DSP Rack, and `VU Meter` / `Spectrum` quick switch verified.
+5. **FabFilter × Analog × XENEON Command Cockpit Visual QA (`792d472`, 0 console/page errors):**
+   - Verified 2-row 5-tile Command Cockpit fits cleanly above the fold at `1440 × 900` in both Champagne Silver Light (`light-studio`) and Obsidian Cockpit Dark (`reference-studio`), with crisp white-on-copper-amber active contrast and automatic migration off legacy 8-widget default layouts.
+   - Verified Mastering EQ Basic & Advanced full-bleed recessed obsidian glass, 6 knurled analog tone dials, high-contrast `Band Inspector` / `Fader Rack` / `Filter List` tabs, embedded twin backlit analog VU meters, and `2×2` Clipping Policy pads.
+   - Verified IEC 60268-17 quasi-voltage VU tick spacing (`-20, -10, -7, -5, -3, 0, +3`), zero label overlap across all meter sizes, automatic vertical stacking at `1440 × 900` on `?window=edge`, and synchronous resize redraw to panoramic side-by-side meters at `2560 × 720`.
 
-## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261222-021614/`)
+## 4. Unsigned Development Candidate Artifacts (`release/windows-development-20261224-123702/`)
 
-Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from commit `ec19623`):
-- `UZjam_2.0.0_x64-setup.exe` (`3.43 MiB`) — SHA-256: `16bbe3c02a8469f527ea01bf5e7b445dcd1f52d2c751c52f7231c108f401852b`
-- `uzjam.exe` (`14.36 MB`) — SHA-256: `673fc6a88adc76c765a0aa8372acdfb5235f6cbec7f120df5085635094280c6d`
+Clearly nonproduction / unsigned (`releaseClass: "development"`, `Get-AuthenticodeSignature`: `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from commit `792d472`):
+- `UZjam_2.0.0_x64-setup.exe` (`3.43 MiB`) — SHA-256: `4f98f59827750a177a8df14962b8b03f6b2cbca547ff7c3572a4fd3c4bdd6aac`
+- `uzjam.exe` (`14.37 MB`) — SHA-256: `be07d020c2ca2cd40aef6cb2faa05551d153fe1098c1ff788230b74f932409e2`
 - `uzjam-tab-audio-extension.zip` (`11.7 KB`) — SHA-256: `3efb39daa349375883a17d43b1f7da18965fe2ddf4973d570ada3828cda6b773`
 
 ## 5. Remaining Manual Hardware & External Validation Gaps

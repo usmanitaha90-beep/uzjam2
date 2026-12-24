@@ -1,6 +1,6 @@
 # UZjam 2.0 — Audit Repair & Verification Matrix
 
-Updated **21 December 2026** after completing the **Testing, Hardening & Live Browser Media QA Phase** on branch `uzjam-2.0` (verified commit **`b4d4e2b`**, 146/146 automated tests + ITU-R BS.1770-4 4× 48-tap FIR true-peak verification + live Windows WASAPI probe + live browser UI & real-media QA + code-split Windows 2.0.0 unsigned development candidate build).
+Updated **24 December 2026** after completing the **FabFilter × Analog Command Cockpit UI/UX Redesign & Verification Pass** on branch `uzjam-2.0` (verified commit **`792d472`**, 146/146 automated tests + ITU-R BS.1770-4 4× 48-tap FIR true-peak verification + live Windows WASAPI probe + live browser UI, visual polish & real-media QA + rebuilt Windows 2.0.0 unsigned development candidate).
 
 > **Verification discipline:** Rows are marked **`verified`** ONLY where executed automated regressions and/or live browser/binary runs directly exercised the behavior at commit `b4d4e2b`. Findings that pass automated checks but still need hands-on physical hardware/Chrome listening checks are explicitly marked **`verified (automated) — hardware/manual listening pending`**. External signing, store distribution, hardware soak, third-party broadcast certification, and non-Windows native adapters remain **`open — external requirement`**.
 
@@ -53,7 +53,7 @@ Updated **21 December 2026** after completing the **Testing, Hardening & Live Br
 
 ---
 
-## 2. Measured Performance & Candidate Artifact Summary (`b4d4e2b`)
+## 2. Measured Performance & Candidate Artifact Summary (`792d472`)
 
 - **Automated Test Totals:** **146/146 passed** (74 JS/TS tests across `test:engine` 23/23, `test:studio` 8/8, `test:web` 23/23, `test:extension` 20/20 + `test:dsp-reference` + `check:frontend-boundary` + `validate:schema`; **72/72** Rust tests across `uzjam-apo-ffi` 8/8, `uzjam-audio` 16/16 incl. live Windows WASAPI probe, `uzjam-core` 4/4, `uzjam-desktop` 10/10 incl. XENEON EDGE DPI tests, `uzjam-dsp` 27/27 incl. ITU-R BS.1770-4 4× 48-tap FIR true-peak unit tests, `verification_suite` 7/7) + C++ **`apo_smoke.exe`** passed + **`cargo fmt --check`** + **`cargo clippy -- -D warnings`** passed.
 - **Release-Mode DSP Soak Benchmark (`cargo test --release -p uzjam-dsp --test verification_suite -- --nocapture`):**
@@ -62,5 +62,5 @@ Updated **21 December 2026** after completing the **Testing, Hardening & Live Br
   - Idle CPU (5-second window): **`0.23%`** (target `< 2%`).
   - Core process Working Set: **`39.35 MB`** (Private: **`8.15 MB`**); WebView2 child Working Set: **`118.79 MB`**; Combined Total Working Set: **`158.14 MB`** (target `< 250 MB`).
 - **Studio Web Clean Bundle (`vite build`):**
-  - Entry JS: **`269.25 kB`** (`75.20 kB gzip`), all 10 views + EDGE companion statically linked (zero `React.lazy` WebView2 hang risk, zero Vite chunk warnings); `music-metadata` (`137.00 kB`) lazy-loaded on local file import.
-- **Unsigned Development Candidate Package:** `release/windows-development-20261222-021614/` (clearly marked `releaseClass: development`, `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from `ec19623`) containing `uzjam.exe` (14.36 MB), `UZjam_2.0.0_x64-setup.exe` (3.43 MiB), `uzjam-tab-audio-extension.zip`, `apo-development-package/`, `build-info.json`, and `SHA256SUMS.txt`.
+  - Entry JS: **`282.48 kB`** (`79.24 kB gzip`), all 10 views + EDGE companion + `RadialGauge` statically linked (zero `React.lazy` WebView2 hang risk, zero Vite chunk warnings); `music-metadata` (`137.00 kB`) lazy-loaded on local file import.
+- **Unsigned Development Candidate Package:** `release/windows-development-20261224-123702/` (clearly marked `releaseClass: development`, `NotSigned`, `apoDevelopmentPackageInstallable: false`, built from `792d472`) containing `uzjam.exe` (14.37 MB), `UZjam_2.0.0_x64-setup.exe` (3.43 MiB), `uzjam-tab-audio-extension.zip`, `apo-development-package/`, `build-info.json`, and `SHA256SUMS.txt`.
